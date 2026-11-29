@@ -6,6 +6,8 @@ import { filterAndSortByTerms } from '@workspace/shared';
 const GITHUB_RAW_BASE_URL =
   'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main';
 const EXERCISES_PATH = 'exercises'; // No leading slash for API
+// Every dataset id has this shape.
+const REMEMBERABLE_EXERCISE_ID = /^[A-Za-z0-9_-]{1,100}$/;
 // Initialize cache for GitHub API responses (e.g., 1 hour TTL)
 const githubCache = new NodeCache({ stdTTL: 3600 });
 const DATASET_TTL_MS = 60 * 60 * 1000;
@@ -61,6 +63,12 @@ class FreeExerciseDBService {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   async getExerciseById(exerciseId: any) {
+    // Every dataset id has this shape. Anything else (a path such as
+    // '../../owner/repo/...') would point the GitHub URL below at another
+    // repository, so it is treated as not in the dataset.
+    if (!REMEMBERABLE_EXERCISE_ID.test(exerciseId)) {
+      return null;
+    }
     const cacheKey = `exercise_${exerciseId}`;
     let exercise = githubCache.get(cacheKey);
     if (exercise) {

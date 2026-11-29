@@ -504,7 +504,13 @@ async function updateFoodEntriesSnapshot(
   variantId: string,
   newSnapshotData: FoodEntrySnapshot,
   syncImages: boolean = true
-): Promise<{ rowCount: number; replacedEntryImages: string[] }> {
+): Promise<{
+  rowCount: number;
+  replacedEntryImages: string[];
+  // The entries whose photos were read: the only image folders the caller may
+  // clean up (a stored path can name any folder).
+  syncedEntryIds: string[];
+}> {
   const client = await getClient(userId); // User-specific operation
   try {
     // The read and the overwrite share one transaction, and the read takes row
@@ -517,12 +523,13 @@ async function updateFoodEntriesSnapshot(
     // an inherited path points at the food's own upload directory and must
     // never be unlinked from here.
     let replacedEntryImages: string[] = [];
+    let rows: { id: unknown; images: unknown }[] = [];
     if (syncImages) {
       // The whole column, not the unnested paths: FOR UPDATE cannot be applied
       // to a set-returning function or a DISTINCT query, so the rows are locked
       // as they are and filtered below.
       const existing = await client.query(
-        `SELECT images
+        `SELECT id, images
            FROM food_entries
           WHERE user_id = $1
             AND food_id = $2
@@ -531,7 +538,8 @@ async function updateFoodEntriesSnapshot(
         [userId, foodId, variantId]
       );
       const seen = new Set<string>();
-      for (const row of existing.rows as { images: unknown }[]) {
+      rows = (existing.rows ?? []) as { id: unknown; images: unknown }[];
+      for (const row of rows) {
         for (const image of Array.isArray(row.images) ? row.images : []) {
           const path = String(image);
           if (path.startsWith('/uploads/food_entries/')) seen.add(path);
@@ -615,6 +623,7 @@ async function updateFoodEntriesSnapshot(
 
     return {
       rowCount: result.rowCount ?? 0,
+      syncedEntryIds: rows.map((row) => String(row.id)),
       // Only report photos that actually stopped being referenced.
       replacedEntryImages: replacedEntryImages.filter(
         (image) => !(newSnapshotData.images ?? []).includes(image)

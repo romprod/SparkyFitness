@@ -354,3 +354,35 @@ describe('FreeExerciseDBService search', () => {
     expect(axios.get).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('FreeExerciseDBService.getExerciseById', () => {
+  beforeEach(() => {
+    vi.mocked(axios.get).mockReset();
+    resetFreeExerciseDBCache();
+  });
+
+  it('never asks upstream for an id that is not shaped like an exercise id', async () => {
+    vi.mocked(axios.get).mockRejectedValue(new Error('not found'));
+
+    // Too long, and a path that would point the GitHub URL at another repo.
+    for (const odd of [
+      'x'.repeat(300),
+      '../../../owner/repo/main/exercises/X',
+    ]) {
+      await expect(
+        freeExerciseDBService.getExerciseById(odd)
+      ).resolves.toBeNull();
+    }
+
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it('fetches an id shaped like a dataset id', async () => {
+    vi.mocked(axios.get).mockResolvedValue({ data: { name: 'Air Bike' } });
+
+    await expect(
+      freeExerciseDBService.getExerciseById('Air_Bike')
+    ).resolves.toEqual({ name: 'Air Bike' });
+    expect(axios.get).toHaveBeenCalledTimes(1);
+  });
+});
