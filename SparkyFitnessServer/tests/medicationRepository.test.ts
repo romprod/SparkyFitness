@@ -120,4 +120,68 @@ describe('medicationRepository', () => {
       expect(result).toBeNull();
     });
   });
+
+  describe('createMedication transaction ownership', () => {
+    const body = {
+      name: 'Test med',
+      schedules: [{ schedule_type_id: 'daily' }],
+    } as Parameters<typeof medicationRepository.createMedication>[1];
+    const sqlOf = () => mockClient.query.mock.calls.map(([sql]) => String(sql));
+
+    beforeEach(() => {
+      mockClient.query.mockReset();
+      mockClient.query.mockResolvedValue({ rows: [{ id: 'med-1' }] });
+    });
+
+    it('does not begin, commit, roll back or release a joined client', async () => {
+      const result = await medicationRepository.createMedication(
+        userId,
+        body,
+        mockClient as never
+      );
+      const sql = sqlOf();
+      expect(sql).not.toContain('BEGIN');
+      expect(sql).not.toContain('COMMIT');
+      expect(sql).not.toContain('ROLLBACK');
+      expect(sql.some((q) => q.includes('INSERT INTO medications'))).toBe(true);
+      expect(
+        sql.some((q) => q.includes('INSERT INTO medication_schedules'))
+      ).toBe(true);
+      expect(getClient).not.toHaveBeenCalled();
+      expect(mockClient.release).not.toHaveBeenCalled();
+      expect(result.schedules).toHaveLength(1);
+    });
+
+    it('lets a joined client error propagate without rolling back', async () => {
+      mockClient.query.mockRejectedValueOnce(new Error('boom'));
+      await expect(
+        medicationRepository.createMedication(userId, body, mockClient as never)
+      ).rejects.toThrow('boom');
+      expect(sqlOf()).not.toContain('ROLLBACK');
+      expect(mockClient.release).not.toHaveBeenCalled();
+    });
+
+    it('owns the transaction and releases when no client is joined', async () => {
+      await medicationRepository.createMedication(userId, body);
+      const sql = sqlOf();
+      expect(sql[0]).toBe('BEGIN');
+      expect(sql[sql.length - 1]).toBe('COMMIT');
+      expect(sql).not.toContain('ROLLBACK');
+      expect(mockClient.release).toHaveBeenCalledTimes(1);
+    });
+
+    it('rolls back and releases on error when it owns the client', async () => {
+      mockClient.query
+        .mockResolvedValueOnce({ rows: [] })
+        .mockRejectedValueOnce(new Error('boom'));
+      await expect(
+        medicationRepository.createMedication(userId, body)
+      ).rejects.toThrow('boom');
+      const sql = sqlOf();
+      expect(sql[0]).toBe('BEGIN');
+      expect(sql).toContain('ROLLBACK');
+      expect(sql).not.toContain('COMMIT');
+      expect(mockClient.release).toHaveBeenCalledTimes(1);
+    });
+  });
 });

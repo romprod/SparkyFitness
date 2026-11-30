@@ -36,8 +36,11 @@ async function createMedication(
   joined?: PoolClient
 ) {
   const client: PoolClient = joined ?? (await getClient(userId));
+  // Only open/close a transaction when this call owns the client; a joined
+  // client's transaction belongs to the caller (nested COMMIT would end it).
+  const ownsTx = !joined;
   try {
-    await client.query('BEGIN');
+    if (ownsTx) await client.query('BEGIN');
     const result = await client.query(
       `INSERT INTO medications (
          user_id, name, display_name, type_id, route_id, strength_value, strength_unit,
@@ -119,10 +122,10 @@ async function createMedication(
         schedules.push(schedRes.rows[0] as MedicationSchedule);
       }
     }
-    await client.query('COMMIT');
+    if (ownsTx) await client.query('COMMIT');
     return { ...med, schedules };
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (ownsTx) await client.query('ROLLBACK');
     throw err;
   } finally {
     if (!joined) client.release();
