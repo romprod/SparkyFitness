@@ -6,6 +6,7 @@ import type { MedicationDetail, MedicationSchedule } from '@/types/medications';
 const mockDelete = jest.fn();
 jest.mock('@/hooks/useMedications', () => ({
   useAddScheduleMutation: () => ({ mutate: jest.fn(), isPending: false }),
+  useUpdateScheduleMutation: () => ({ mutate: jest.fn(), isPending: false }),
   useDeleteScheduleMutation: () => ({ mutate: mockDelete, isPending: false }),
 }));
 jest.mock('@/pages/Medications/MedicationCourseManager', () => ({

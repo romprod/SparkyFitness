@@ -667,13 +667,21 @@ describe('Measurement Routes - POST /api/measurements/water-intake/amount', () =
 
   it('logs the amount for the caller', async () => {
     vi.mocked(measurementService.logWaterIntakeAmount).mockResolvedValue({
-      id: 'log-1',
+      water_ml: 500,
+      manual_ml: 500,
+      ledger_ml: 500,
+      food_ml: 0,
     });
     const res = await request(app)
       .post(url)
       .send({ entry_date: '2026-08-30', water_ml: 500 });
     expect(res.statusCode).toBe(200);
-    expect(res.body).toEqual({ id: 'log-1' });
+    expect(res.body).toEqual({
+      water_ml: 500,
+      manual_ml: 500,
+      ledger_ml: 500,
+      food_ml: 0,
+    });
     expect(measurementService.logWaterIntakeAmount).toHaveBeenCalledWith(
       'test-user-id',
       'test-user-id',
@@ -684,7 +692,12 @@ describe('Measurement Routes - POST /api/measurements/water-intake/amount', () =
   });
 
   it('logs for another user the caller can access', async () => {
-    vi.mocked(measurementService.logWaterIntakeAmount).mockResolvedValue({});
+    vi.mocked(measurementService.logWaterIntakeAmount).mockResolvedValue({
+      water_ml: 250,
+      manual_ml: 250,
+      ledger_ml: 250,
+      food_ml: 0,
+    });
     const res = await request(app)
       .post(url)
       .send({ entry_date: '2026-08-30', water_ml: 250, user_id: OTHER_USER });

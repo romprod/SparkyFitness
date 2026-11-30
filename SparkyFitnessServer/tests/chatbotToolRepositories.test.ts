@@ -42,47 +42,24 @@ beforeEach(() => {
 });
 
 describe('coachRepository', () => {
-  it('averages canonical daily totals, including supplements, instead of individual foods', async () => {
-    mockClient.query
-      .mockResolvedValueOnce({
-        rows: [
-          {
-            entry_date: '2026-06-01',
-            calories: '2000',
-            protein: '100',
-            carbs: '50',
-            fat: '80',
-          },
-          {
-            entry_date: '2026-06-02',
-            calories: '500',
-            protein: '20',
-            carbs: '10',
-            fat: '5',
-          },
-        ],
-      })
-      .mockResolvedValueOnce({ rows: [{ entry_count: 12 }] });
+  it('getNutritionAggregates scopes by user and date range and returns the entry count', async () => {
+    const row = { entry_count: 12 };
+    mockClient.query.mockResolvedValue({ rows: [row] });
 
     const result = await coachRepository.getNutritionAggregates(
       'user-1',
       '2026-06-01',
-      '2026-06-02'
+      '2026-06-07'
     );
 
-    expect(result).toEqual({
-      total_calories: 2500,
-      avg_protein: 60,
-      avg_carbs: 30,
-      avg_fat: 42.5,
-      entry_count: 12,
-    });
+    expect(result).toBe(row);
     const [sql, params] = mockClient.query.mock.calls[0];
     expect(sql).toContain('FROM food_entries');
-    expect(sql).toContain('NULLIF(fe.serving_size, 0)');
-    expect(sql).toContain('medication_entries');
-    expect(params).toEqual(['user-1', '2026-06-01', '2026-06-02']);
+    expect(sql).toContain('COUNT(*)::int AS entry_count');
+    expect(params).toEqual(['user-1', '2026-06-01', '2026-06-07']);
     expect(mockClient.release).toHaveBeenCalled();
+    // Averages moved to the per-day nutrition totals; no per-entry AVG is left.
+    expect(sql).not.toContain('AVG(');
   });
 
   it('uses canonical hydration totals that already include opted-in drink water', async () => {
@@ -106,16 +83,21 @@ describe('coachRepository', () => {
     }
   });
 
-  it('does not count Active Calories as a workout', async () => {
-    await coachRepository.getExerciseAggregates(
-      'user-1',
-      '2026-06-01',
-      '2026-06-02'
-    );
-    expect(mockClient.query.mock.calls[0][0]).toContain(
-      "COUNT(*) FILTER (WHERE exercise_name IS DISTINCT FROM 'Active Calories')"
-    );
-  });
+  it.each([
+    ['getExerciseAggregates', ['user-1', '2026-06-01', '2026-06-07']],
+    ['get30DayExerciseAggregates', ['user-1', '2026-06-07']],
+  ] as const)(
+    '%s does not count Active Calories rows as workouts',
+    async (fn, args) => {
+      mockClient.query.mockResolvedValue({ rows: [{}] });
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      await (coachRepository as any)[fn](...args);
+      const [sql] = mockClient.query.mock.calls[0];
+      expect(sql).toContain(
+        "FILTER (WHERE exercise_name IS DISTINCT FROM 'Active Calories')"
+      );
+    }
+  );
 
   it('getLatestWeightInRange returns null when no weight is logged', async () => {
     const result = await coachRepository.getLatestWeightInRange(
@@ -440,6 +422,11 @@ describe('exerciseEntry range/usage queries', () => {
     expect(sql).toContain('GROUP BY entry_date');
     expect(sql).toContain('entry_date BETWEEN $2 AND $3');
     expect(params).toEqual(['user-1', '2026-06-01', '2026-06-11']);
+    // Workouts only, and the bigint steps sum cast so node-pg returns a number.
+    expect(sql).toContain(
+      "COUNT(*) FILTER (WHERE exercise_name IS DISTINCT FROM 'Active Calories')"
+    );
+    expect(sql).toContain('SUM(COALESCE(steps, 0))::float8 AS steps');
   });
 
   it('getRecentExerciseEntries joins the exercise catalog', async () => {
@@ -619,7 +606,17 @@ describe('foodEntry recent/usage queries', () => {
 
 describe('goalRepository.getGoalTimeline', () => {
   it('returns the compact goal history newest first', async () => {
-    const rows = [{ id: 'goal-1', goal_date: '2026-06-01', calories: 2200 }];
+    const rows = [
+      {
+        id: 'goal-1',
+        goal_date: '2026-06-01',
+        calories: 2200,
+        protein: null,
+        carbs: null,
+        fat: null,
+        water_goal_ml: null,
+      },
+    ];
     mockClient.query.mockResolvedValue({ rows });
 
     const result = await goalRepository.getGoalTimeline('user-1');

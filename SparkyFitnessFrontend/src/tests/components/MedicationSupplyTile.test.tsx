@@ -109,6 +109,7 @@ jest.mock('@/hooks/useMedications', () => ({
   useMedications: () => ({ data: [courseMedication], isLoading: false }),
   useMedicationEntries: () => ({ data: [], isLoading: false }),
   useDeleteMedicationMutation: () => ({ mutate: jest.fn() }),
+  useUpdateMedicationMutation: () => ({ mutate: jest.fn() }),
 }));
 jest.mock('@/hooks/useSymptoms', () => ({
   useSymptomEntries: () => ({ data: [], isLoading: false }),

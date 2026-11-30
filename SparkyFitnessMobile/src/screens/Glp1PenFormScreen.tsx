@@ -389,10 +389,7 @@ const Glp1PenFormScreen: React.FC<Glp1PenFormScreenProps> = ({
   );
 
   return (
-    <View
-      className="flex-1 bg-background"
-      style={usesNativeHeader ? undefined : { paddingTop: insets.top }}
-    >
+    <View className="flex-1 bg-background">
       {header}
       <KeyboardAwareScrollView
         contentContainerStyle={{

@@ -41,14 +41,22 @@ import { OAuthClientSettings } from './OAuthClientSettings';
 import { WaterTrackingSettings } from './WaterTrackingSettings';
 import { FastingSettings } from './FastingSettings';
 import { GuidedWorkoutSettings } from './GuidedWorkoutSettings';
+import { CoachSettings } from './CoachSettings';
+import { useActiveUser } from '@/contexts/ActiveUserContext';
 import CycleSettings from './CycleSettings';
 import MedicationReorderDefaults from './MedicationReorderDefaults';
 import DoseReminderSettings from './DoseReminderSettings';
 import { PreferenceSettings } from './PreferenceSettings';
+import { WebTabsSettings } from './WebTabsSettings';
+import { FeatureSettings } from './FeatureSettings';
 import { HeartRateZoneSettings } from './HeartRateZoneSettings';
 import { ProfileInformation } from './ProfileInformation';
 import { DataManagementSettings } from './DataManagementSettings';
 import { DataImportSettings } from './DataImportSettings';
+import {
+  settingsSectionElementId,
+  useOpenSettingsSections,
+} from '@/hooks/Settings/useOpenSettingsSections';
 
 export interface PasswordFormState {
   current_password: string;
@@ -58,6 +66,8 @@ export interface PasswordFormState {
 const SECTION_TO_TAB_MAP: Record<string, string> = {
   'profile-information': 'profile-account',
   'user-preferences': 'profile-account',
+  features: 'profile-account',
+  'web-tabs': 'profile-account',
   'account-security': 'profile-account',
   'family-access': 'profile-account',
   'data-management': 'profile-account',
@@ -72,6 +82,7 @@ const SECTION_TO_TAB_MAP: Record<string, string> = {
   'cycle-settings': 'wellness',
   'medication-reorder-defaults': 'wellness',
   'guided-workouts': 'wellness',
+  coaches: 'wellness',
   'custom-categories': 'wellness',
   'food-and-exercise-data-providers': 'developer-integrations',
   'ai-service': 'developer-integrations',
@@ -83,6 +94,7 @@ const SECTION_TO_TAB_MAP: Record<string, string> = {
 
 const Settings = () => {
   const { t } = useTranslation();
+  const { isActingOnBehalf } = useActiveUser();
   const navigate = useNavigate();
 
   const location = useLocation();
@@ -98,6 +110,14 @@ const Settings = () => {
       defaultExpanded.push(section);
     }
   }
+
+  // Profile & Account is controlled, so Manage in Tabs can open Features above
+  // it on the page it is already on.
+  const {
+    openSections: openProfileSections,
+    setOpenSections: setOpenProfileSections,
+    openSection: openProfileSection,
+  } = useOpenSettingsSections(defaultExpanded[0] ?? null, location.key);
 
   const activeTab = (() => {
     if (section && SECTION_TO_TAB_MAP[section]) {
@@ -168,7 +188,8 @@ const Settings = () => {
           <Accordion
             type="multiple"
             className="w-full"
-            defaultValue={defaultExpanded}
+            value={openProfileSections}
+            onValueChange={setOpenProfileSections}
           >
             <AccordionItem
               value="profile-information"
@@ -181,6 +202,18 @@ const Settings = () => {
               className="border rounded-lg mb-4"
             >
               <PreferenceSettings />
+            </AccordionItem>
+            <AccordionItem
+              value="features"
+              id={settingsSectionElementId('features')}
+              className="border rounded-lg mb-4 scroll-mt-4"
+            >
+              <FeatureSettings />
+            </AccordionItem>
+            <AccordionItem value="web-tabs" className="border rounded-lg mb-4">
+              <WebTabsSettings
+                onManageFeatures={() => openProfileSection('features')}
+              />
             </AccordionItem>
             <AccordionItem
               value="heart-rate-zones"
@@ -387,6 +420,11 @@ const Settings = () => {
             >
               <GuidedWorkoutSettings />
             </AccordionItem>
+            {!isActingOnBehalf && (
+              <AccordionItem value="coaches" className="border rounded-lg mb-4">
+                <CoachSettings />
+              </AccordionItem>
+            )}
             <AccordionItem
               value="custom-categories"
               className="border rounded-lg mb-4"

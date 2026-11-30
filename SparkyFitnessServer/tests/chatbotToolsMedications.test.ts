@@ -4,6 +4,7 @@ import medicationRepository from '../models/medicationRepository.js';
 import medicationEntryRepository from '../models/medicationEntryRepository.js';
 import injectionRepository from '../models/injectionRepository.js';
 import * as packRepository from '../models/medicationPackRepository.js';
+import { MedicationEntryReferenceError } from '../utils/medicationEntryErrors.js';
 import { toolOpts } from './helpers/toolExecutionOptions.js';
 
 vi.mock('../models/medicationRepository', () => ({
@@ -550,5 +551,21 @@ describe('sparky_manage_medications log_injection dose', () => {
       'user-1',
       expect.objectContaining({ medication_id: MED_ID, dose_mg: 4 })
     );
+  });
+});
+
+describe('sparky_manage_medications log', () => {
+  it("says the medication was not found when it is not the caller's", async () => {
+    vi.mocked(medicationEntryRepository.createEntry).mockRejectedValue(
+      new MedicationEntryReferenceError('medication_not_found')
+    );
+
+    const result = await tools.sparky_manage_medications.execute!(
+      { action: 'log', medication_id: MED_ID, status: 'taken' },
+      opts
+    );
+
+    expect(result).toContain('Error [NOT_FOUND]');
+    expect(result).toContain(MED_ID);
   });
 });

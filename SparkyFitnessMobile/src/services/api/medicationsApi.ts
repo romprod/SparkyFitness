@@ -1,3 +1,4 @@
+import type { ServerConfig } from '../storage';
 import { apiFetch } from './apiClient';
 import type {
   Medication,
@@ -28,6 +29,8 @@ const SERVICE_NAME = 'Medications API';
 
 export const listMedications = async (opts?: {
   activeOnly?: boolean;
+  /** Send with this server and account instead of whichever is active when the request goes out. */
+  serverConfig?: ServerConfig;
 }): Promise<MedicationDetail[]> => {
   const params = new URLSearchParams();
   if (opts?.activeOnly) params.set('activeOnly', 'true');
@@ -36,6 +39,7 @@ export const listMedications = async (opts?: {
     endpoint: `/api/v2/medications${qs ? `?${qs}` : ''}`,
     serviceName: SERVICE_NAME,
     operation: 'list medications',
+    serverConfig: opts?.serverConfig,
   });
   return result ?? [];
 };
@@ -158,6 +162,7 @@ export const listEntries = async (opts?: {
   fromDate?: string;
   toDate?: string;
   medicationId?: string;
+  serverConfig?: ServerConfig;
 }): Promise<MedicationEntry[]> => {
   const params = new URLSearchParams();
   if (opts?.fromDate) params.set('fromDate', opts.fromDate);
@@ -168,12 +173,14 @@ export const listEntries = async (opts?: {
     endpoint: `/api/v2/medications/entries${qs ? `?${qs}` : ''}`,
     serviceName: SERVICE_NAME,
     operation: 'list entries',
+    serverConfig: opts?.serverConfig,
   });
   return result ?? [];
 };
 
 export const createEntry = (
-  body: CreateMedicationEntryInput
+  body: CreateMedicationEntryInput,
+  serverConfig?: ServerConfig
 ): Promise<MedicationEntry> =>
   apiFetch<MedicationEntry>({
     endpoint: '/api/v2/medications/entries',
@@ -181,6 +188,7 @@ export const createEntry = (
     operation: 'create entry',
     method: 'POST',
     body,
+    serverConfig,
   });
 
 export const updateEntry = (

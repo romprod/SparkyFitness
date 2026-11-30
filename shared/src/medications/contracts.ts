@@ -207,6 +207,7 @@ export interface CreateMedicationEntryInput extends MedicationCourseAttributionI
   dose_unit_snapshot?: string | null;
   notes?: string | null;
   source?: string;
+  schedules?: CreateScheduleInput[];
   custom_fields?: Record<string, unknown> | null;
 }
 
