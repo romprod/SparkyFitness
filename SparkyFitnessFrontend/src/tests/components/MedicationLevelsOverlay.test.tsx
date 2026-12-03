@@ -30,8 +30,22 @@ jest.mock('react-i18next', () => ({
   }),
   initReactI18next: { type: '3rdParty', init: jest.fn() },
 }));
+let mockWeightUnit = 'kg';
 jest.mock('@/contexts/PreferencesContext', () => ({
-  usePreferences: () => ({ timezone: 'Europe/London' }),
+  usePreferences: () => ({
+    timezone: 'Europe/London',
+    weightUnit: mockWeightUnit,
+    convertWeight: (value: number, from: string, to: string) =>
+      from === 'kg' && to === 'lbs' ? value * 2.20462 : value,
+  }),
+}));
+let mockWeights: { entry_date: string; weight: number | null }[] | undefined;
+const mockWeightHook = jest.fn();
+jest.mock('@/hooks/Medications/useLevelsWeight', () => ({
+  useLevelsWeight: (start: string, end: string, enabled: boolean) => {
+    mockWeightHook(start, end, enabled);
+    return { data: enabled ? mockWeights : undefined, isError: false };
+  },
 }));
 // The chart needs real layout in jsdom; the card's own logic is what is tested, so the chart's
 // data and lines are exposed as plain markup.
@@ -147,6 +161,10 @@ beforeEach(() => {
   mockBlends = [];
   mockWeek.mockClear();
   mockInjectionHook.mockClear();
+  mockWeightHook.mockClear();
+  mockWeights = undefined;
+  mockWeightUnit = 'kg';
+  window.localStorage.clear();
 });
 afterEach(() => jest.useRealTimers());
 
@@ -484,5 +502,118 @@ describe('a blend', () => {
     mockInjections = { klow: [injection(-3, 0.8)] };
     renderCard([med('klow', 'KLOW', { custom_fields: half(5) }), ghk]);
     expect(keys()).toEqual(new Set(['klow_taken', 'klow_ahead']));
+  });
+});
+
+describe('weight beside the levels', () => {
+  const weights = [
+    { entry_date: '2026-11-07', weight: 83.01 }, // before the 14-day window: only in the first average
+    { entry_date: '2026-11-12', weight: 82.87 },
+    { entry_date: '2026-11-20', weight: 79.87 },
+    { entry_date: '2026-11-21', weight: 79.17 },
+    { entry_date: '2026-11-22', weight: null },
+  ];
+  const lineKeys = () =>
+    screen
+      .getAllByTestId('levels-line')
+      .map((line) => line.getAttribute('data-key'));
+  const chartRows = () =>
+    JSON.parse(
+      screen.getByTestId('levels-chart').getAttribute('data-rows')!
+    ) as Record<string, number>[];
+
+  it('is off until switched on, and reads no weights while off', () => {
+    renderCard([reta]);
+    expect(screen.getByRole('button', { name: 'Weight' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
+    expect(lineKeys()).not.toContain('weight');
+    expect(mockWeightHook).toHaveBeenLastCalledWith(
+      '2026-11-02',
+      '2026-11-22',
+      false
+    );
+  });
+
+  it('draws each logged weight and its 7-day average on a second scale, with the latest and the change', () => {
+    mockWeights = weights;
+    renderCard([reta]);
+    fireEvent.click(screen.getByRole('button', { name: 'Weight' }));
+    // The window's 14 days plus the six before them, so the first day has a full week behind it.
+    expect(mockWeightHook).toHaveBeenLastCalledWith(
+      '2026-11-02',
+      '2026-11-22',
+      true
+    );
+    expect(lineKeys()).toEqual(
+      expect.arrayContaining(['weight', 'weight_avg', 'reta_taken'])
+    );
+    const drawn = chartRows().filter((row) => row['weight'] !== undefined);
+    expect(drawn.map((row) => row['weight'])).toEqual([82.87, 79.87, 79.17]);
+    expect(drawn[0]!['weight_avg']).toBe(82.94);
+    expect(
+      screen.getByText('79.2 kg latest · 7-day average -3.4 kg over 14 days')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('img')).toHaveAccessibleName(
+      /with logged weight on a second scale/
+    );
+    expect(window.localStorage.getItem('medications.levels.showWeight')).toBe(
+      '1'
+    );
+  });
+
+  it('stays on for the next visit and shows weights in the person’s unit', () => {
+    window.localStorage.setItem('medications.levels.showWeight', '1');
+    mockWeightUnit = 'st_lbs';
+    mockWeights = [{ entry_date: '2026-11-21', weight: 80 }];
+    renderCard([reta]);
+    expect(screen.getByRole('button', { name: 'Weight' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.getByText('176.4 lbs latest')).toBeInTheDocument();
+  });
+
+  it('says so when no weight was logged in the window', () => {
+    mockWeights = [{ entry_date: '2026-10-01', weight: 80 }];
+    renderCard([reta]);
+    fireEvent.click(screen.getByRole('button', { name: 'Weight' }));
+    expect(lineKeys()).not.toContain('weight');
+    expect(
+      screen.getByText('No weight logged in the last 14 days.')
+    ).toBeInTheDocument();
+  });
+});
+
+describe('the 90-day window', () => {
+  it('looks back 90 days, projects only 30 ahead, and reads back thirteen weeks for missed doses', () => {
+    renderCard([reta]);
+    fireEvent.click(screen.getByRole('button', { name: '90 days' }));
+    const rows = JSON.parse(
+      screen.getByTestId('levels-chart').getAttribute('data-rows')!
+    ) as { t: number }[];
+    expect(rows[0]!.t).toBe(now - 90 * DAY);
+    expect(rows.at(-1)!.t).toBe(now + 30 * DAY);
+    // Today, 22 Nov, is in the week of 16 Nov; 90 days back is 24 Aug, the start of its week.
+    expect(mockWeek).toHaveBeenCalledWith('2026-08-24', true);
+    expect(mockWeek).toHaveBeenCalledWith('2026-08-17', false);
+    expect(mockWeek).toHaveBeenCalledWith('2026-12-14', true);
+    expect(mockWeek).not.toHaveBeenCalledWith('2026-12-21', true);
+    expect(screen.getByRole('img')).toHaveAccessibleName(
+      /from 90 days before today to 30 days after/
+    );
+  });
+
+  it('reads weights from 96 days back when weight is on', () => {
+    mockWeights = [];
+    window.localStorage.setItem('medications.levels.showWeight', '1');
+    renderCard([reta]);
+    fireEvent.click(screen.getByRole('button', { name: '90 days' }));
+    expect(mockWeightHook).toHaveBeenLastCalledWith(
+      '2026-08-18',
+      '2026-11-22',
+      true
+    );
   });
 });

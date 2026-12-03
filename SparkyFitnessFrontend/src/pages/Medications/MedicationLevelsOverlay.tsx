@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Activity } from 'lucide-react';
+import { Activity, Scale } from 'lucide-react';
 import {
   CartesianGrid,
   Line,
@@ -27,10 +27,30 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import { useMedicationInjectionsFor } from '@/hooks/useMedications';
 import { useMedicationLogWeek } from '@/hooks/Medications/useMedicationLogWeek';
 import { useMedicationBlends } from '@/hooks/Medications/useMedicationBlends';
+import { useLevelsWeight } from '@/hooks/Medications/useLevelsWeight';
+import { buildLevelsWeight, weightReadFrom } from './levelsWeight';
 
-type WindowDays = 7 | 14 | 30;
-const WINDOWS: readonly WindowDays[] = [7, 14, 30];
+type WindowDays = 7 | 14 | 30 | 90;
+const WINDOWS: readonly WindowDays[] = [7, 14, 30, 90];
+/** How far ahead of now the chart projects: a 90-day look back still shows the coming month. */
+const MAX_AHEAD_DAYS = 30;
 const DAY_MS = 86_400_000;
+/** Remembers, for this viewer only, whether weight is shown on the chart. */
+const SHOW_WEIGHT_KEY = 'medications.levels.showWeight';
+const readShowWeight = () => {
+  try {
+    return window.localStorage.getItem(SHOW_WEIGHT_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+const saveShowWeight = (show: boolean) => {
+  try {
+    window.localStorage.setItem(SHOW_WEIGHT_KEY, show ? '1' : '0');
+  } catch {
+    /* Private windows may refuse storage; the choice then lasts for this visit only. */
+  }
+};
 /** Okabe-Ito colours: distinct for colour-blind readers, and readable in light and dark themes. */
 const PALETTE = [
   '#0072B2',
@@ -64,8 +84,10 @@ export default function MedicationLevelsOverlay({
   today: string;
 }) {
   const { t, i18n } = useTranslation();
-  const { timezone } = usePreferences();
+  const { timezone, weightUnit, convertWeight } = usePreferences();
   const [windowDays, setWindowDays] = useState<WindowDays>(14);
+  const aheadDays = Math.min(windowDays, MAX_AHEAD_DAYS);
+  const [showWeight, setShowWeight] = useState(readShowWeight);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 60_000);
@@ -99,7 +121,7 @@ export default function MedicationLevelsOverlay({
   ]);
   // Planned doses ahead come from the weekly plan the calendar uses, read only as far as the window.
   const first = medicationWeekStart(today);
-  const weeksNeeded = windowDays <= 7 ? 2 : windowDays <= 14 ? 3 : 5;
+  const weeksNeeded = aheadDays <= 7 ? 2 : aheadDays <= 14 ? 3 : 5;
   const enabled = targets.length > 0;
   const w0 = useMedicationLogWeek(first, enabled);
   const w1 = useMedicationLogWeek(
@@ -141,17 +163,89 @@ export default function MedicationLevelsOverlay({
     addDays(first, -35),
     enabled && weeksBack >= 5
   );
+  // The 90-day window reaches back thirteen weeks.
+  const p6 = useMedicationLogWeek(
+    addDays(first, -42),
+    enabled && weeksBack >= 6
+  );
+  const p7 = useMedicationLogWeek(
+    addDays(first, -49),
+    enabled && weeksBack >= 7
+  );
+  const p8 = useMedicationLogWeek(
+    addDays(first, -56),
+    enabled && weeksBack >= 8
+  );
+  const p9 = useMedicationLogWeek(
+    addDays(first, -63),
+    enabled && weeksBack >= 9
+  );
+  const p10 = useMedicationLogWeek(
+    addDays(first, -70),
+    enabled && weeksBack >= 10
+  );
+  const p11 = useMedicationLogWeek(
+    addDays(first, -77),
+    enabled && weeksBack >= 11
+  );
+  const p12 = useMedicationLogWeek(
+    addDays(first, -84),
+    enabled && weeksBack >= 12
+  );
+  const p13 = useMedicationLogWeek(
+    addDays(first, -91),
+    enabled && weeksBack >= 13
+  );
   const plannedSlots = [w0, w1, w2, w3, w4].flatMap(
     (week) => week.data?.planned_slots ?? []
   );
-  const pastSlots = [w0, p1, p2, p3, p4, p5].flatMap(
-    (week) => week.data?.planned_slots ?? []
+  const pastSlots = [
+    w0,
+    p1,
+    p2,
+    p3,
+    p4,
+    p5,
+    p6,
+    p7,
+    p8,
+    p9,
+    p10,
+    p11,
+    p12,
+    p13,
+  ].flatMap((week) => week.data?.planned_slots ?? []);
+  // Logged check-in weights over the same days as the look back, read only while weight is shown.
+  const weightFrom = addDays(today, -windowDays);
+  const weightQuery = useLevelsWeight(
+    weightReadFrom(weightFrom),
+    today,
+    enabled && showWeight
   );
+  const unit = weightUnit === 'st_lbs' ? 'lbs' : weightUnit;
+  const weight = useMemo(
+    () =>
+      showWeight && weightQuery.data
+        ? buildLevelsWeight({
+            readings: weightQuery.data,
+            from_date: weightFrom,
+            to_date: today,
+            convert: (kg) => convertWeight(kg, 'kg', unit),
+          })
+        : null,
+    [showWeight, weightQuery.data, weightFrom, today, convertWeight, unit]
+  );
+  const toggleWeight = () => {
+    const next = !showWeight;
+    setShowWeight(next);
+    saveShowWeight(next);
+  };
 
   // Cheap to compute (a few hundred points per medication), so it follows every render.
   const lines = buildPkOverlay({
     now,
     window_days: windowDays,
+    ahead_days: aheadDays,
     series: targets.map((target) => ({
       id: target.id,
       name: target.name,
@@ -236,6 +330,14 @@ export default function MedicationLevelsOverlay({
         row[key] = Number((point.level * 100).toFixed(1));
         rows.set(point.t, row);
       }
+  const weightPoints = weight?.points ?? [];
+  for (const point of weightPoints) {
+    const row = rows.get(point.t) ?? { t: point.t };
+    row['weight'] = point.weight;
+    row['weight_avg'] = point.average;
+    rows.set(point.t, row);
+  }
+  const drawWeight = weightPoints.length > 0;
   const data = [...rows.keys()]
     .sort((a, b) => a - b)
     .map((time) => rows.get(time)!);
@@ -245,10 +347,13 @@ export default function MedicationLevelsOverlay({
       month: 'short',
       timeZone: timezone,
     }).format(new Date(ms));
+  const fromMs = nowMs - windowDays * DAY_MS;
+  const toMs = nowMs + aheadDays * DAY_MS;
   const ticks = Array.from(
     { length: 5 },
-    (_, i) => nowMs + ((i - 2) * windowDays * DAY_MS) / 2
+    (_, i) => fromMs + (i * (toMs - fromMs)) / 4
   );
+  const formatWeight = (value: number) => `${Number(value.toFixed(1))} ${unit}`;
   const includesPlanned = lines.some((line) => line.includes_planned);
   return (
     <Card>
@@ -258,24 +363,35 @@ export default function MedicationLevelsOverlay({
             <Activity className="h-4 w-4" />
             {t('medications.levels.title', 'Modeled levels')}
           </CardTitle>
-          <div
-            className="flex gap-1"
-            role="group"
-            aria-label={t('medications.levels.window', 'Time window')}
-          >
-            {WINDOWS.map((days) => (
-              <Button
-                key={days}
-                size="sm"
-                variant={windowDays === days ? 'default' : 'outline'}
-                aria-pressed={windowDays === days}
-                onClick={() => setWindowDays(days)}
-              >
-                {t('medications.levels.days', '{{count}} days', {
-                  count: days,
-                })}
-              </Button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant={showWeight ? 'default' : 'outline'}
+              aria-pressed={showWeight}
+              onClick={toggleWeight}
+            >
+              <Scale className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
+              {t('medications.levels.weightToggle', 'Weight')}
+            </Button>
+            <div
+              className="flex gap-1"
+              role="group"
+              aria-label={t('medications.levels.window', 'Time window')}
+            >
+              {WINDOWS.map((days) => (
+                <Button
+                  key={days}
+                  size="sm"
+                  variant={windowDays === days ? 'default' : 'outline'}
+                  aria-pressed={windowDays === days}
+                  onClick={() => setWindowDays(days)}
+                >
+                  {t('medications.levels.days', '{{count}} days', {
+                    count: days,
+                  })}
+                </Button>
+              ))}
+            </div>
           </div>
         </div>
       </CardHeader>
@@ -283,29 +399,51 @@ export default function MedicationLevelsOverlay({
         <div
           className="h-48 w-full"
           role="img"
-          aria-label={t(
-            'medications.levels.chartLabel',
-            'Modeled levels of {{names}} over {{count}} days either side of today, each as a percentage of its own peak',
-            {
-              names: lines.map((line) => line.name).join(', '),
-              count: windowDays,
-            }
-          )}
+          aria-label={[
+            aheadDays === windowDays
+              ? t(
+                  'medications.levels.chartLabel',
+                  'Modeled levels of {{names}} over {{count}} days either side of today, each as a percentage of its own peak',
+                  {
+                    names: lines.map((line) => line.name).join(', '),
+                    count: windowDays,
+                  }
+                )
+              : t(
+                  'medications.levels.chartLabelLong',
+                  'Modeled levels of {{names}} from {{back}} days before today to {{ahead}} days after, each as a percentage of its own peak',
+                  {
+                    names: lines.map((line) => line.name).join(', '),
+                    back: windowDays,
+                    ahead: aheadDays,
+                  }
+                ),
+            drawWeight
+              ? t(
+                  'medications.levels.chartWeightLabel',
+                  'with logged weight on a second scale'
+                )
+              : null,
+          ]
+            .filter(Boolean)
+            .join(', ')}
         >
           <ResponsiveContainer width="100%" height="100%">
             <LineChart
               data={data}
-              margin={{ top: 8, right: 12, bottom: 0, left: 0 }}
+              margin={{
+                top: 8,
+                right: drawWeight ? 0 : 12,
+                bottom: 0,
+                left: 0,
+              }}
             >
               <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
               <XAxis
                 dataKey="t"
                 type="number"
                 scale="time"
-                domain={[
-                  nowMs - windowDays * DAY_MS,
-                  nowMs + windowDays * DAY_MS,
-                ]}
+                domain={[fromMs, toMs]}
                 ticks={ticks}
                 tickFormatter={dayLabel}
                 tick={{ fontSize: 11 }}
@@ -317,13 +455,48 @@ export default function MedicationLevelsOverlay({
                 width={40}
                 tick={{ fontSize: 11 }}
               />
+              {drawWeight && (
+                <YAxis
+                  yAxisId="weight"
+                  orientation="right"
+                  domain={[
+                    (min: number) => Math.floor(min - 0.5),
+                    (max: number) => Math.ceil(max + 0.5),
+                  ]}
+                  allowDecimals={false}
+                  tickFormatter={(value: number) => `${value}`}
+                  width={40}
+                  tick={{ fontSize: 11 }}
+                  label={{
+                    value: unit,
+                    angle: 90,
+                    position: 'insideRight',
+                    fontSize: 11,
+                  }}
+                />
+              )}
               <Tooltip
                 labelFormatter={(value) => dayLabel(Number(value))}
-                formatter={(value, name) => [
-                  `${value}%`,
-                  lines.find((line) => String(name).startsWith(line.id))
-                    ?.name ?? String(name),
-                ]}
+                formatter={(value, name) =>
+                  name === 'weight'
+                    ? [
+                        formatWeight(Number(value)),
+                        t('medications.levels.weightReading', 'Weight'),
+                      ]
+                    : name === 'weight_avg'
+                      ? [
+                          formatWeight(Number(value)),
+                          t(
+                            'medications.levels.weightAverage',
+                            'Weight, 7-day average'
+                          ),
+                        ]
+                      : [
+                          `${value}%`,
+                          lines.find((line) => String(name).startsWith(line.id))
+                            ?.name ?? String(name),
+                        ]
+                }
               />
               <ReferenceLine
                 x={nowMs}
@@ -367,6 +540,37 @@ export default function MedicationLevelsOverlay({
                   connectNulls
                 />
               ))}
+              {drawWeight && (
+                <Line
+                  yAxisId="weight"
+                  dataKey="weight"
+                  name="weight"
+                  stroke="currentColor"
+                  strokeOpacity={0}
+                  dot={{
+                    r: 2.5,
+                    fill: 'currentColor',
+                    fillOpacity: 0.45,
+                    strokeWidth: 0,
+                  }}
+                  activeDot={{ r: 4 }}
+                  isAnimationActive={false}
+                  connectNulls
+                />
+              )}
+              {drawWeight && (
+                <Line
+                  yAxisId="weight"
+                  dataKey="weight_avg"
+                  name="weight_avg"
+                  stroke="currentColor"
+                  strokeOpacity={0.75}
+                  strokeWidth={2}
+                  dot={false}
+                  isAnimationActive={false}
+                  connectNulls
+                />
+              )}
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -386,6 +590,32 @@ export default function MedicationLevelsOverlay({
               </span>
             </li>
           ))}
+          {drawWeight && weight && (
+            <li className="flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="inline-block h-0.5 w-4 rounded-sm bg-current opacity-75"
+              />
+              <span className="font-medium">
+                {t('medications.levels.weightReading', 'Weight')}
+              </span>
+              <span className="text-muted-foreground">
+                {weight.change === null
+                  ? t('medications.levels.weightLatest', '{{weight}} latest', {
+                      weight: formatWeight(weight.latest ?? 0),
+                    })
+                  : t(
+                      'medications.levels.weightLatestChange',
+                      '{{weight}} latest · 7-day average {{change}} over {{count}} days',
+                      {
+                        weight: formatWeight(weight.latest ?? 0),
+                        change: `${weight.change > 0 ? '+' : ''}${formatWeight(weight.change)}`,
+                        count: windowDays,
+                      }
+                    )}
+              </span>
+            </li>
+          )}
         </ul>
         <p className="text-xs text-muted-foreground">
           {t(
@@ -404,6 +634,31 @@ export default function MedicationLevelsOverlay({
             }
           )}
         </p>
+        {showWeight &&
+          (drawWeight ? (
+            <p className="text-xs text-muted-foreground">
+              {t(
+                'medications.levels.weightNote',
+                'Weight: each dot is a logged check-in, the line is the 7-day average, read on the right-hand scale in {{unit}}.',
+                { unit }
+              )}
+            </p>
+          ) : weightQuery.isError ? (
+            <p className="text-xs text-muted-foreground">
+              {t(
+                'medications.levels.weightError',
+                'Could not load your logged weights.'
+              )}
+            </p>
+          ) : weightQuery.data ? (
+            <p className="text-xs text-muted-foreground">
+              {t(
+                'medications.levels.weightNone',
+                'No weight logged in the last {{count}} days.',
+                { count: windowDays }
+              )}
+            </p>
+          ) : null)}
         {missed.length > 0 && (
           <p className="text-xs text-muted-foreground">
             {t('medications.levels.missedNote', {

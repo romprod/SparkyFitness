@@ -227,21 +227,26 @@ const usable = (dose: PkOverlayDose): number | null => {
 };
 
 /**
- * The lines for every series that has at least one usable dose, over `window_days` either side of
- * now. Doses taken before the window still count, since they have not cleared. A series with no
- * level in the window is left out rather than drawn flat.
+ * The lines for every series that has at least one usable dose, from `window_days` before now to
+ * `ahead_days` after it (the same span either side when that is not given). Doses taken before the
+ * window still count, since they have not cleared. A series with no level in the window is left out
+ * rather than drawn flat.
  */
 export function buildPkOverlay(input: {
   series: readonly PkOverlaySeries[];
   now: Date | string;
   window_days: number;
+  /** Days drawn after now; a long look back need not project as far ahead. */
+  ahead_days?: number;
   step_hours?: number;
 }): PkOverlayLine[] {
   const nowMs = new Date(input.now).getTime();
-  if (!Number.isFinite(nowMs) || !(input.window_days > 0)) return [];
+  const aheadDays = input.ahead_days ?? input.window_days;
+  if (!Number.isFinite(nowMs) || !(input.window_days > 0) || !(aheadDays > 0))
+    return [];
   const stepMs = (input.step_hours ?? 6) * HOUR_MS;
   const fromMs = nowMs - input.window_days * DAY_MS;
-  const toMs = nowMs + input.window_days * DAY_MS;
+  const toMs = nowMs + aheadDays * DAY_MS;
   const lines: PkOverlayLine[] = [];
   for (const series of input.series) {
     const events = (doses: readonly PkOverlayDose[]): DoseEvent[] =>

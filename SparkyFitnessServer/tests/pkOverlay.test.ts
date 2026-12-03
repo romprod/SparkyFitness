@@ -161,6 +161,39 @@ describe('overlay lines', () => {
     expect(all[0]!.t).toBe(Date.parse(now) - 7 * DAY);
     expect(all[1]!.t - all[0]!.t).toBe(6 * 3_600_000);
   });
+  it('can look further back than ahead, leaving planned doses past the shorter span out', () => {
+    const [line] = buildPkOverlay({
+      series: [
+        series({
+          planned: [
+            { at: at(10), dose_mg: 2 },
+            { at: at(40), dose_mg: 2 },
+          ],
+        }),
+      ],
+      now,
+      window_days: 90,
+      ahead_days: 30,
+    });
+    expect(line!.historical[0]!.t).toBe(Date.parse(now) - 90 * DAY);
+    expect(line!.forecast.at(-1)!.t).toBe(Date.parse(now) + 30 * DAY);
+    expect(line!.includes_planned).toBe(true);
+    const [beyond] = buildPkOverlay({
+      series: [series({ planned: [{ at: at(40), dose_mg: 2 }] })],
+      now,
+      window_days: 90,
+      ahead_days: 30,
+    });
+    expect(beyond!.includes_planned).toBe(false);
+    expect(
+      buildPkOverlay({
+        series: [series()],
+        now,
+        window_days: 90,
+        ahead_days: 0,
+      })
+    ).toEqual([]);
+  });
   it('still counts a dose taken before the window, which has not cleared', () => {
     const [line] = build([series({ taken: [{ at: at(-10), dose_mg: 1 }] })], 3);
     // Falling from its peak well before the window, so the window starts at its own peak.
