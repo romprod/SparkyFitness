@@ -29,6 +29,7 @@ import { useMedicationLogWeek } from '@/hooks/Medications/useMedicationLogWeek';
 import { useMedicationBlends } from '@/hooks/Medications/useMedicationBlends';
 import { useLevelsWeight } from '@/hooks/Medications/useLevelsWeight';
 import { buildLevelsWeight, weightReadFrom } from './levelsWeight';
+import { plannedDoseAt, tooltipLineKey } from './levelsChart';
 
 type WindowDays = 7 | 14 | 30 | 90;
 const WINDOWS: readonly WindowDays[] = [7, 14, 30, 90];
@@ -241,6 +242,19 @@ export default function MedicationLevelsOverlay({
     saveShowWeight(next);
   };
 
+  // A planned dose with no time of day is drawn at the time the medication was last taken.
+  const lastTakenAt = (medicationId: string): string | null =>
+    (injections.data[medicationId] ?? []).reduce<string | null>(
+      (latest, injection) =>
+        injection.injected_at &&
+        (latest === null ||
+          Date.parse(injection.injected_at) > Date.parse(latest))
+          ? injection.injected_at
+          : latest,
+      null
+    );
+  const aheadEndMs = now.getTime() + aheadDays * DAY_MS;
+  let drawsUntimedPlanned = false;
   // Cheap to compute (a few hundred points per medication), so it follows every render.
   const lines = buildPkOverlay({
     now,
@@ -265,12 +279,23 @@ export default function MedicationLevelsOverlay({
       planned: target.sources.flatMap(({ medication_id, fraction }) =>
         plannedSlots.flatMap((slot): PkOverlayDose[] => {
           const dose = mgOf(slot.dose_amount, slot.dose_unit);
-          return slot.medication_id === medication_id &&
-            (slot.status === 'planned' || slot.status === 'pending') &&
-            slot.scheduled_for &&
-            dose !== null
-            ? [{ at: slot.scheduled_for, dose_mg: dose * fraction }]
-            : [];
+          if (
+            slot.medication_id !== medication_id ||
+            (slot.status !== 'planned' && slot.status !== 'pending') ||
+            dose === null
+          )
+            return [];
+          const when = plannedDoseAt({
+            scheduled_for: slot.scheduled_for,
+            scheduled_day: slot.scheduled_day,
+            timezone: slot.timezone,
+            last_taken_at: lastTakenAt(medication_id),
+          });
+          if (!when) return [];
+          const atMs = Date.parse(when.at);
+          if (when.untimed && atMs > now.getTime() && atMs <= aheadEndMs)
+            drawsUntimedPlanned = true;
+          return [{ at: when.at, dose_mg: dose * fraction }];
         })
       ),
     })),
@@ -476,6 +501,8 @@ export default function MedicationLevelsOverlay({
                 />
               )}
               <Tooltip
+                // Solid and dashed lines meet at now; list each medication there once.
+                payloadUniqBy={(entry) => tooltipLineKey(entry.dataKey)}
                 labelFormatter={(value) => dayLabel(Number(value))}
                 formatter={(value, name) =>
                   name === 'weight'
@@ -634,6 +661,14 @@ export default function MedicationLevelsOverlay({
             }
           )}
         </p>
+        {drawsUntimedPlanned && (
+          <p className="text-xs text-muted-foreground">
+            {t(
+              'medications.levels.untimedPlanned',
+              'A planned dose with no time of day is drawn at the time you last took that medication.'
+            )}
+          </p>
+        )}
         {showWeight &&
           (drawWeight ? (
             <p className="text-xs text-muted-foreground">

@@ -80,7 +80,27 @@ jest.mock('recharts', () => ({
   CartesianGrid: () => null,
   XAxis: () => null,
   YAxis: () => null,
-  Tooltip: () => null,
+  // The rows a hover at now would list, kept as recharts keeps them: the first of each key.
+  Tooltip: ({
+    payloadUniqBy,
+  }: {
+    payloadUniqBy?: (entry: { dataKey: string }) => string;
+  }) => {
+    const seen = new Set<string>();
+    const rows = mockTooltipPayload.filter((entry) => {
+      const key = payloadUniqBy ? payloadUniqBy(entry) : entry.dataKey;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    return (
+      <ul data-testid="levels-tooltip">
+        {rows.map((entry) => (
+          <li key={entry.dataKey}>{entry.dataKey}</li>
+        ))}
+      </ul>
+    );
+  },
   ReferenceLine: ({
     x,
     strokeDasharray,
@@ -94,6 +114,7 @@ jest.mock('recharts', () => ({
     />
   ),
 }));
+let mockTooltipPayload: { dataKey: string; value: number }[] = [];
 let mockBlends: unknown[] | undefined = [];
 jest.mock('@/hooks/Medications/useMedicationBlends', () => ({
   useMedicationBlends: () => ({ data: mockBlends }),
@@ -159,6 +180,7 @@ beforeEach(() => {
   };
   mockWeeks = {};
   mockBlends = [];
+  mockTooltipPayload = [];
   mockWeek.mockClear();
   mockInjectionHook.mockClear();
   mockWeightHook.mockClear();
@@ -228,6 +250,15 @@ it('adds planned doses ahead and says so; without them the note says doses alrea
   expect(
     screen.getByText(/from doses taken plus doses planned/)
   ).toBeInTheDocument();
+});
+
+it('lists each medication once in the tooltip at now, where its solid and dashed lines meet', () => {
+  mockTooltipPayload = [
+    { dataKey: 'reta_taken', value: 46.1 },
+    { dataKey: 'reta_ahead', value: 46.1 },
+  ];
+  renderCard([reta]);
+  expect(screen.getByTestId('levels-tooltip').textContent).toBe('reta_taken');
 });
 
 it('ignores planned doses whose amount is unknown or in a unit it cannot convert', () => {
@@ -495,6 +526,57 @@ describe('a blend', () => {
     };
     renderCard([klow, ghk, bpc]);
     expect(screen.getAllByTestId('levels-missed')).toHaveLength(1);
+  });
+
+  it('forecasts a planned dose with no time of day at the time the blend was last taken, and says so', () => {
+    mockBlends = [composition()];
+    // Last taken at midnight, 12 hours before now.
+    mockInjections = { klow: [injection(-0.5, 0.8)] };
+    mockWeeks = {
+      '2026-11-23': [
+        plannedSlot('klow', 0, {
+          scheduled_for: null,
+          scheduled_day: '2026-11-24',
+          timezone: 'Europe/London',
+          dose_amount: '0.8',
+        }),
+      ],
+    };
+    renderCard([klow, ghk, bpc]);
+    expect(
+      screen.getByText(/from doses taken plus doses planned/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/A planned dose with no time of day is drawn/)
+    ).toBeInTheDocument();
+    // GHK-Cu clears in hours, so its forecast is flat until it rises at midnight on 24 Nov.
+    const rows = JSON.parse(
+      screen.getByTestId('levels-chart').getAttribute('data-rows')!
+    ) as Record<string, number>[];
+    const dose = Date.parse('2026-11-24T00:00:00.000Z');
+    const ghkAhead = (from: number, to: number) =>
+      rows
+        .filter((row) => row['t']! >= from && row['t']! < to)
+        .map((row) => row['ghk_ahead'] ?? 0);
+    expect(Math.max(...ghkAhead(dose - 6 * 3_600_000, dose))).toBeLessThan(1);
+    expect(Math.max(...ghkAhead(dose, dose + 6 * 3_600_000))).toBeGreaterThan(
+      50
+    );
+  });
+
+  it('says nothing about untimed doses when every planned dose has a time', () => {
+    mockBlends = [composition()];
+    mockInjections = { klow: [injection(-0.5, 0.8)] };
+    mockWeeks = {
+      '2026-11-23': [plannedSlot('klow', 2, { dose_amount: '0.8' })],
+    };
+    renderCard([klow, ghk, bpc]);
+    expect(
+      screen.getByText(/from doses taken plus doses planned/)
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/A planned dose with no time of day/)
+    ).not.toBeInTheDocument();
   });
 
   it('is drawn as an ordinary medication until its components are known', () => {
