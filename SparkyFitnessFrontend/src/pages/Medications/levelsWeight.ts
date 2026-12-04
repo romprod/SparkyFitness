@@ -10,6 +10,8 @@ export interface LevelsWeightReading {
 }
 
 export interface LevelsWeightPoint {
+  /** The reading's calendar day, as logged. */
+  day: string;
   /**
    * Midday UTC of the reading's calendar day, in epoch milliseconds. A check-in has a day, not a
    * time, and midday keeps the point inside that day for any timezone within eleven hours of UTC.
@@ -71,6 +73,7 @@ export function buildLevelsWeight(input: {
     const mean =
       recent.reduce((sum, d) => sum + byDay.get(d)!, 0) / recent.length;
     points.push({
+      day,
       t: Date.parse(`${day}T12:00:00.000Z`),
       weight: round2(input.convert(byDay.get(day)!)),
       average: round2(input.convert(mean)),

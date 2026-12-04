@@ -43,3 +43,58 @@ const LINE_SUFFIX = /_(taken|ahead)$/;
 export function tooltipLineKey(dataKey: unknown): string {
   return String(dataKey ?? '').replace(LINE_SUFFIX, '');
 }
+
+/** One time on the chart: `t` in epoch milliseconds and a value for each line drawn there. */
+export type LevelsRow = Record<string, number>;
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+/**
+ * The chart's rows with the logged weights added. A reading is put on the row nearest its day's
+ * midday rather than a row of its own, and the 7-day average is filled in on every row between the
+ * first reading and the last, along the straight line the chart draws between readings. So a hover
+ * anywhere finds every medication and, within the readings, the average too.
+ */
+export function addWeightToRows(
+  rows: readonly LevelsRow[],
+  points: readonly { t: number; weight: number; average: number }[]
+): LevelsRow[] {
+  const out = rows.map((row) => ({ ...row }));
+  if (out.length === 0)
+    return points.map((p) => ({
+      t: p.t,
+      weight: p.weight,
+      weight_avg: p.average,
+    }));
+  const nearest = (t: number) => {
+    let lo = 0;
+    let hi = out.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (out[mid]!['t']! < t) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo > 0 && t - out[lo - 1]!['t']! <= out[lo]!['t']! - t ? lo - 1 : lo;
+  };
+  const anchors: { index: number; average: number }[] = [];
+  for (const point of points) {
+    const index = nearest(point.t);
+    out[index]!['weight'] = point.weight;
+    out[index]!['weight_avg'] = point.average;
+    if (anchors.at(-1)?.index === index) anchors.pop();
+    anchors.push({ index, average: point.average });
+  }
+  for (let a = 1; a < anchors.length; a++) {
+    const from = anchors[a - 1]!;
+    const to = anchors[a]!;
+    const t0 = out[from.index]!['t']!;
+    const t1 = out[to.index]!['t']!;
+    for (let i = from.index + 1; i < to.index; i++) {
+      const share = (out[i]!['t']! - t0) / (t1 - t0);
+      out[i]!['weight_avg'] = round2(
+        from.average + share * (to.average - from.average)
+      );
+    }
+  }
+  return out;
+}

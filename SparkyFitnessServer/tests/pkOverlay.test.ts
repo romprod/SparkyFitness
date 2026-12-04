@@ -305,6 +305,16 @@ describe('sampling a short half-life', () => {
     const gaps = new Set(times.slice(1).map((t, i) => t - times[i]!));
     expect(Math.max(...gaps)).toBe(6 * 3_600_000);
   });
+  it('samples a slow line at the fast one’s times, so every time on the chart has a level for both', () => {
+    const lines = build([series(), short], 7);
+    expect(lines.map((line) => line.id)).toEqual(['bpc', 'reta']);
+    const times = (index: number) =>
+      [...lines[index]!.historical, ...lines[index]!.forecast].map((p) => p.t);
+    expect(times(1)).toEqual(times(0));
+    const reta = lines[1]!.historical.map((p) => p.t);
+    const gaps = new Set(reta.slice(1).map((t, i) => t - reta[i]!));
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(3_600_000);
+  });
   it('leaves almost nothing of a 4-hour half-life a day after the last dose', () => {
     const [line] = build([short], 7);
     const level = (hoursAfterNow: number) =>

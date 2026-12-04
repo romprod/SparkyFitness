@@ -83,8 +83,10 @@ jest.mock('recharts', () => ({
   // The rows a hover at now would list, kept as recharts keeps them: the first of each key.
   Tooltip: ({
     payloadUniqBy,
+    labelFormatter,
   }: {
     payloadUniqBy?: (entry: { dataKey: string }) => string;
+    labelFormatter?: (label: number) => React.ReactNode;
   }) => {
     const seen = new Set<string>();
     const rows = mockTooltipPayload.filter((entry) => {
@@ -94,11 +96,18 @@ jest.mock('recharts', () => ({
       return true;
     });
     return (
-      <ul data-testid="levels-tooltip">
-        {rows.map((entry) => (
-          <li key={entry.dataKey}>{entry.dataKey}</li>
-        ))}
-      </ul>
+      <>
+        {labelFormatter && mockTooltipLabel !== undefined && (
+          <p data-testid="levels-tooltip-label">
+            {labelFormatter(mockTooltipLabel)}
+          </p>
+        )}
+        <ul data-testid="levels-tooltip">
+          {rows.map((entry) => (
+            <li key={entry.dataKey}>{entry.dataKey}</li>
+          ))}
+        </ul>
+      </>
     );
   },
   ReferenceLine: ({
@@ -115,6 +124,7 @@ jest.mock('recharts', () => ({
   ),
 }));
 let mockTooltipPayload: { dataKey: string; value: number }[] = [];
+let mockTooltipLabel: number | undefined;
 let mockBlends: unknown[] | undefined = [];
 jest.mock('@/hooks/Medications/useMedicationBlends', () => ({
   useMedicationBlends: () => ({ data: mockBlends }),
@@ -181,6 +191,7 @@ beforeEach(() => {
   mockWeeks = {};
   mockBlends = [];
   mockTooltipPayload = [];
+  mockTooltipLabel = undefined;
   mockWeek.mockClear();
   mockInjectionHook.mockClear();
   mockWeightHook.mockClear();
@@ -631,9 +642,19 @@ describe('weight beside the levels', () => {
     expect(lineKeys()).toEqual(
       expect.arrayContaining(['weight', 'weight_avg', 'reta_taken'])
     );
-    const drawn = chartRows().filter((row) => row['weight'] !== undefined);
+    const rows = chartRows();
+    const drawn = rows.filter((row) => row['weight'] !== undefined);
     expect(drawn.map((row) => row['weight'])).toEqual([82.87, 79.87, 79.17]);
     expect(drawn[0]!['weight_avg']).toBe(82.94);
+    // Readings sit on the medication's own rows, and between the first and the last every row
+    // carries the average, so a hover anywhere finds both.
+    expect(drawn.every((row) => row['reta_taken'] !== undefined)).toBe(true);
+    const span = rows.filter(
+      (row) => row['t']! >= drawn[0]!['t']! && row['t']! <= drawn.at(-1)!['t']!
+    );
+    expect(span.length).toBeGreaterThan(30);
+    expect(span.every((row) => row['weight_avg'] !== undefined)).toBe(true);
+    expect(span.every((row) => row['reta_taken'] !== undefined)).toBe(true);
     expect(
       screen.getByText('79.2 kg latest · 7-day average -3.4 kg over 14 days')
     ).toBeInTheDocument();
@@ -642,6 +663,23 @@ describe('weight beside the levels', () => {
     );
     expect(window.localStorage.getItem('medications.levels.showWeight')).toBe(
       '1'
+    );
+  });
+
+  it('names the day’s logged weight in the tooltip’s heading, wherever in the day the hover is', () => {
+    mockWeights = weights;
+    window.localStorage.setItem('medications.levels.showWeight', '1');
+    mockTooltipLabel = Date.parse('2026-11-21T07:00:00.000Z');
+    const { unmount } = renderCard([reta]);
+    expect(screen.getByTestId('levels-tooltip-label').textContent).toMatch(
+      /21.*· weighed 79\.2 kg$/
+    );
+    unmount();
+    // No reading on 19 Nov: the heading is the date alone.
+    mockTooltipLabel = Date.parse('2026-11-19T07:00:00.000Z');
+    renderCard([reta]);
+    expect(screen.getByTestId('levels-tooltip-label').textContent).not.toMatch(
+      /weighed/
     );
   });
 

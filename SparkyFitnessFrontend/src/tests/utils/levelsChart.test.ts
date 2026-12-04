@@ -1,4 +1,8 @@
-import { plannedDoseAt, tooltipLineKey } from '@/pages/Medications/levelsChart';
+import {
+  addWeightToRows,
+  plannedDoseAt,
+  tooltipLineKey,
+} from '@/pages/Medications/levelsChart';
 
 const at = (
   scheduled_day: string,
@@ -53,5 +57,61 @@ describe('the tooltip at now', () => {
     expect(tooltipLineKey('weight')).toBe('weight');
     expect(tooltipLineKey('weight_avg')).toBe('weight_avg');
     expect(tooltipLineKey(undefined)).toBe('');
+  });
+});
+
+describe('weight on the chart’s rows', () => {
+  const HOUR = 3_600_000;
+  // A medication sampled every six hours, from 0 to 48 hours.
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    t: i * 6 * HOUR,
+    reta: i,
+  }));
+
+  it('puts each reading on the nearest row and fills the average in between, along a straight line', () => {
+    const out = addWeightToRows(rows, [
+      { t: 11 * HOUR, weight: 80, average: 81 },
+      { t: 35 * HOUR, weight: 78, average: 79 },
+    ]);
+    expect(out.map((row) => row['weight'])).toEqual([
+      undefined,
+      undefined,
+      80,
+      undefined,
+      undefined,
+      undefined,
+      78,
+      undefined,
+      undefined,
+    ]);
+    // 12 h to 36 h: 81 down to 79, a quarter of the way at each six-hour row.
+    expect(out.map((row) => row['weight_avg'])).toEqual([
+      undefined,
+      undefined,
+      81,
+      80.5,
+      80,
+      79.5,
+      79,
+      undefined,
+      undefined,
+    ]);
+    // Every medication value stays on its row, and the rows given are left as they were.
+    expect(out.map((row) => row['reta'])).toEqual(rows.map((row) => row.reta));
+    expect(rows[2]).toEqual({ t: 12 * HOUR, reta: 2 });
+  });
+
+  it('keeps the later reading when two fall on one row', () => {
+    const out = addWeightToRows(rows, [
+      { t: 11 * HOUR, weight: 80, average: 81 },
+      { t: 13 * HOUR, weight: 79, average: 80 },
+    ]);
+    expect(out[2]).toMatchObject({ weight: 79, weight_avg: 80 });
+  });
+
+  it('draws the readings on their own when there are no rows', () => {
+    expect(addWeightToRows([], [{ t: 5, weight: 80, average: 81 }])).toEqual([
+      { t: 5, weight: 80, weight_avg: 81 },
+    ]);
   });
 });

@@ -247,38 +247,47 @@ export function buildPkOverlay(input: {
   const stepMs = (input.step_hours ?? 6) * HOUR_MS;
   const fromMs = nowMs - input.window_days * DAY_MS;
   const toMs = nowMs + aheadDays * DAY_MS;
-  const lines: PkOverlayLine[] = [];
-  for (const series of input.series) {
-    const events = (doses: readonly PkOverlayDose[]): DoseEvent[] =>
-      doses.flatMap((dose) => {
-        const at = usable(dose);
-        return at === null
-          ? []
-          : [{ day: (at - nowMs) / DAY_MS, doseMg: dose.dose_mg }];
-      });
+  const events = (doses: readonly PkOverlayDose[]): DoseEvent[] =>
+    doses.flatMap((dose) => {
+      const at = usable(dose);
+      return at === null
+        ? []
+        : [{ day: (at - nowMs) / DAY_MS, doseMg: dose.dose_mg }];
+    });
+  const drawn = input.series.flatMap((series) => {
     const takenEvents = events(series.taken).filter((e) => e.day <= 0);
     const plannedEvents = events(series.planned).filter(
       (e) => e.day > 0 && e.day * DAY_MS <= toMs - nowMs
     );
-    if (!takenEvents.length && !plannedEvents.length) continue;
+    return takenEvents.length || plannedEvents.length
+      ? [{ series, takenEvents, plannedEvents }]
+      : [];
+  });
+  // A quarter of the half-life at most, so a compound that clears in hours is not aliased. Every
+  // line is sampled at the times the finest one needs, so each time on the chart has a level for
+  // every line (a hover finds them all) and a slow line is drawn smoothly where it meets a fast one.
+  const gridStepMs = drawn.reduce(
+    (step, { series }) =>
+      Math.min(
+        step,
+        Math.max(MIN_STEP_MS, (series.profile.halfLifeDays * DAY_MS) / 4)
+      ),
+    stepMs
+  );
+  const grid = new Set<number>([nowMs]);
+  for (let t = fromMs; t <= toMs; t += gridStepMs) grid.add(t);
+  const times = [...grid].sort((a, b) => a - b);
+  const lines: PkOverlayLine[] = [];
+  for (const { series, takenEvents, plannedEvents } of drawn) {
     const withPlanned = [...takenEvents, ...plannedEvents];
-    // A quarter of the half-life at most, so a compound that clears in hours is not aliased.
-    const seriesStepMs = Math.min(
-      stepMs,
-      Math.max(MIN_STEP_MS, (series.profile.halfLifeDays * DAY_MS) / 4)
-    );
-    const times = new Set<number>([nowMs]);
-    for (let t = fromMs; t <= toMs; t += seriesStepMs) times.add(t);
-    const raw = [...times]
-      .sort((a, b) => a - b)
-      .map((t) => ({
-        t,
-        level: serumLevelAt(
-          (t - nowMs) / DAY_MS,
-          t <= nowMs ? takenEvents : withPlanned,
-          series.profile
-        ),
-      }));
+    const raw = times.map((t) => ({
+      t,
+      level: serumLevelAt(
+        (t - nowMs) / DAY_MS,
+        t <= nowMs ? takenEvents : withPlanned,
+        series.profile
+      ),
+    }));
     const peak = raw.reduce((max, point) => Math.max(max, point.level), 0);
     if (!(peak > 1e-12)) continue;
     const points = raw.map((point) => ({

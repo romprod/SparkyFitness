@@ -15,6 +15,7 @@ import {
   addDays,
   buildPkOverlay,
   daysBetween,
+  instantToDay,
   medicationWeekStart,
   missedDoseTimes,
   planLevelTargets,
@@ -29,7 +30,7 @@ import { useMedicationLogWeek } from '@/hooks/Medications/useMedicationLogWeek';
 import { useMedicationBlends } from '@/hooks/Medications/useMedicationBlends';
 import { useLevelsWeight } from '@/hooks/Medications/useLevelsWeight';
 import { buildLevelsWeight, weightReadFrom } from './levelsWeight';
-import { plannedDoseAt, tooltipLineKey } from './levelsChart';
+import { addWeightToRows, plannedDoseAt, tooltipLineKey } from './levelsChart';
 
 type WindowDays = 7 | 14 | 30 | 90;
 const WINDOWS: readonly WindowDays[] = [7, 14, 30, 90];
@@ -356,16 +357,13 @@ export default function MedicationLevelsOverlay({
         rows.set(point.t, row);
       }
   const weightPoints = weight?.points ?? [];
-  for (const point of weightPoints) {
-    const row = rows.get(point.t) ?? { t: point.t };
-    row['weight'] = point.weight;
-    row['weight_avg'] = point.average;
-    rows.set(point.t, row);
-  }
   const drawWeight = weightPoints.length > 0;
-  const data = [...rows.keys()]
-    .sort((a, b) => a - b)
-    .map((time) => rows.get(time)!);
+  const data = addWeightToRows(
+    [...rows.keys()].sort((a, b) => a - b).map((time) => rows.get(time)!),
+    weightPoints
+  );
+  // The tooltip names the day's logged weight beside the date, wherever in the day the hover is.
+  const readingOn = new Map(weightPoints.map((p) => [p.day, p.weight]));
   const dayLabel = (ms: number) =>
     new Intl.DateTimeFormat(i18n.language, {
       day: 'numeric',
@@ -379,6 +377,17 @@ export default function MedicationLevelsOverlay({
     (_, i) => fromMs + (i * (toMs - fromMs)) / 4
   );
   const formatWeight = (value: number) => `${Number(value.toFixed(1))} ${unit}`;
+  const tooltipLabel = (ms: number) => {
+    const reading = drawWeight
+      ? readingOn.get(instantToDay(ms, timezone))
+      : undefined;
+    return reading === undefined
+      ? dayLabel(ms)
+      : t('medications.levels.tooltipWeighed', '{{day}} · weighed {{weight}}', {
+          day: dayLabel(ms),
+          weight: formatWeight(reading),
+        });
+  };
   const includesPlanned = lines.some((line) => line.includes_planned);
   return (
     <Card>
@@ -503,26 +512,21 @@ export default function MedicationLevelsOverlay({
               <Tooltip
                 // Solid and dashed lines meet at now; list each medication there once.
                 payloadUniqBy={(entry) => tooltipLineKey(entry.dataKey)}
-                labelFormatter={(value) => dayLabel(Number(value))}
+                labelFormatter={(value) => tooltipLabel(Number(value))}
                 formatter={(value, name) =>
-                  name === 'weight'
+                  name === 'weight_avg'
                     ? [
                         formatWeight(Number(value)),
-                        t('medications.levels.weightReading', 'Weight'),
+                        t(
+                          'medications.levels.weightAverage',
+                          'Weight, 7-day average'
+                        ),
                       ]
-                    : name === 'weight_avg'
-                      ? [
-                          formatWeight(Number(value)),
-                          t(
-                            'medications.levels.weightAverage',
-                            'Weight, 7-day average'
-                          ),
-                        ]
-                      : [
-                          `${value}%`,
-                          lines.find((line) => String(name).startsWith(line.id))
-                            ?.name ?? String(name),
-                        ]
+                    : [
+                        `${value}%`,
+                        lines.find((line) => String(name).startsWith(line.id))
+                          ?.name ?? String(name),
+                      ]
                 }
               />
               <ReferenceLine
@@ -572,6 +576,8 @@ export default function MedicationLevelsOverlay({
                   yAxisId="weight"
                   dataKey="weight"
                   name="weight"
+                  // The day's reading is named in the tooltip's heading instead.
+                  tooltipType="none"
                   stroke="currentColor"
                   strokeOpacity={0}
                   dot={{
