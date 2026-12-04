@@ -29,6 +29,7 @@ import { useMedicationInjectionsFor } from '@/hooks/useMedications';
 import { useMedicationLogWeek } from '@/hooks/Medications/useMedicationLogWeek';
 import { useMedicationBlends } from '@/hooks/Medications/useMedicationBlends';
 import { useLevelsWeight } from '@/hooks/Medications/useLevelsWeight';
+import { formatTimeInZone } from '@/utils/timeFormatters';
 import { buildLevelsWeight, weightReadFrom } from './levelsWeight';
 import { addWeightToRows, plannedDoseAt, tooltipLineKey } from './levelsChart';
 
@@ -86,7 +87,7 @@ export default function MedicationLevelsOverlay({
   today: string;
 }) {
   const { t, i18n } = useTranslation();
-  const { timezone, weightUnit, convertWeight } = usePreferences();
+  const { timezone, timeFormat, weightUnit, convertWeight } = usePreferences();
   const [windowDays, setWindowDays] = useState<WindowDays>(14);
   const aheadDays = Math.min(windowDays, MAX_AHEAD_DAYS);
   const [showWeight, setShowWeight] = useState(readShowWeight);
@@ -377,14 +378,19 @@ export default function MedicationLevelsOverlay({
     (_, i) => fromMs + (i * (toMs - fromMs)) / 4
   );
   const formatWeight = (value: number) => `${Number(value.toFixed(1))} ${unit}`;
+  // The tooltip's heading: the date and time under the cursor, in the person's own time format.
   const tooltipLabel = (ms: number) => {
+    const when = t('medications.levels.tooltipWhen', '{{day}}, {{time}}', {
+      day: dayLabel(ms),
+      time: formatTimeInZone(ms, { kind: 'tz', tz: timezone }, timeFormat),
+    });
     const reading = drawWeight
       ? readingOn.get(instantToDay(ms, timezone))
       : undefined;
     return reading === undefined
-      ? dayLabel(ms)
+      ? when
       : t('medications.levels.tooltipWeighed', '{{day}} · weighed {{weight}}', {
-          day: dayLabel(ms),
+          day: when,
           weight: formatWeight(reading),
         });
   };

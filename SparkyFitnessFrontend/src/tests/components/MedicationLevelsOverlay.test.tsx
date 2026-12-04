@@ -34,6 +34,7 @@ let mockWeightUnit = 'kg';
 jest.mock('@/contexts/PreferencesContext', () => ({
   usePreferences: () => ({
     timezone: 'Europe/London',
+    timeFormat: 'HH:mm',
     weightUnit: mockWeightUnit,
     convertWeight: (value: number, from: string, to: string) =>
       from === 'kg' && to === 'lbs' ? value * 2.20462 : value,
@@ -270,6 +271,15 @@ it('lists each medication once in the tooltip at now, where its solid and dashed
   ];
   renderCard([reta]);
   expect(screen.getByTestId('levels-tooltip').textContent).toBe('reta_taken');
+});
+
+it('heads the tooltip with the date and the time under the cursor, in the person’s time zone', () => {
+  // 20:30 UTC in July is 21:30 in London.
+  mockTooltipLabel = Date.parse('2026-07-01T20:30:00.000Z');
+  renderCard([reta]);
+  expect(screen.getByTestId('levels-tooltip-label').textContent).toMatch(
+    /1, 21:30$/
+  );
 });
 
 it('ignores planned doses whose amount is unknown or in a unit it cannot convert', () => {
@@ -672,14 +682,14 @@ describe('weight beside the levels', () => {
     mockTooltipLabel = Date.parse('2026-11-21T07:00:00.000Z');
     const { unmount } = renderCard([reta]);
     expect(screen.getByTestId('levels-tooltip-label').textContent).toMatch(
-      /21.*· weighed 79\.2 kg$/
+      /21, 07:00 · weighed 79\.2 kg$/
     );
     unmount();
-    // No reading on 19 Nov: the heading is the date alone.
+    // No reading on 19 Nov: the heading is the date and time alone.
     mockTooltipLabel = Date.parse('2026-11-19T07:00:00.000Z');
     renderCard([reta]);
-    expect(screen.getByTestId('levels-tooltip-label').textContent).not.toMatch(
-      /weighed/
+    expect(screen.getByTestId('levels-tooltip-label').textContent).toMatch(
+      /19, 07:00$/
     );
   });
 
