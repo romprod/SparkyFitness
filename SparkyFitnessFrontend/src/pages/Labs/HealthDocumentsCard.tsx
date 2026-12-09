@@ -35,10 +35,11 @@ const ACCEPTED = /\.(pdf|jpe?g|png|gif|webp)$/i;
 /**
  * ECG reports arrive through the ECG import, which reads the PDF and links it to its recording.
  * One filed by hand would be a PDF no recording owns, so the picker does not offer it; the kind
- * still has a label so an imported one reads properly in the list.
+ * still has a label so an imported one reads properly in the list. COAs are the same: they are
+ * added on a medication kit's page, which reads them and ties them to the certificate.
  */
 const PICKABLE_KINDS = HEALTH_DOCUMENT_KINDS.filter(
-  (value) => value !== 'ecg_report'
+  (value) => value !== 'ecg_report' && value !== 'coa'
 );
 
 const KIND_FALLBACK: Record<HealthDocumentKind, string> = {
@@ -47,6 +48,7 @@ const KIND_FALLBACK: Record<HealthDocumentKind, string> = {
   dexa_report: 'DEXA report',
   rmr_report: 'RMR report',
   ecg_report: 'ECG report',
+  coa: 'Certificate of analysis',
   other: 'Other',
 };
 

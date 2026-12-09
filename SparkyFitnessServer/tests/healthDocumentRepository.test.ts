@@ -25,6 +25,7 @@ const fields = (patch: Record<string, unknown> = {}) => ({
   body_comp_scan_id: null,
   metabolic_test_id: null,
   ecg_recording_id: null,
+  medication_coa_id: null,
   ...patch,
 });
 const doc = (patch: Record<string, unknown> = {}) => ({
@@ -48,6 +49,7 @@ const stored = {
   body_comp_scan_id: null,
   metabolic_test_id: null,
   ecg_recording_id: null,
+  medication_coa_id: null,
   created_at: new Date('2026-11-23T10:00:00Z'),
 };
 
@@ -74,6 +76,7 @@ describe('listing', () => {
       body_comp_scan_id: null,
       metabolic_test_id: null,
       ecg_recording_id: null,
+      medication_coa_id: null,
       uploaded_at: '2026-11-23T10:00:00.000Z',
     });
     const [text, params] = mocks.query.mock.calls[0]!;

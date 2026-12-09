@@ -29,11 +29,12 @@ const view = (row: Row): HealthDocument => ({
   body_comp_scan_id: (row['body_comp_scan_id'] as string | null) ?? null,
   metabolic_test_id: (row['metabolic_test_id'] as string | null) ?? null,
   ecg_recording_id: (row['ecg_recording_id'] as string | null) ?? null,
+  medication_coa_id: (row['medication_coa_id'] as string | null) ?? null,
   uploaded_at: new Date(row['created_at'] as string | Date).toISOString(),
 });
 
 const COLUMNS = `id, kind, label, document_day::text AS document_day, original_name, mime,
-  size_bytes, body_comp_scan_id, metabolic_test_id, ecg_recording_id, created_at`;
+  size_bytes, body_comp_scan_id, metabolic_test_id, ecg_recording_id, medication_coa_id, created_at`;
 
 /** Every stored original of the owner, newest first. */
 export async function listHealthDocuments(
@@ -65,7 +66,7 @@ export interface NewHealthDocument {
 
 /**
  * Records a stored original. The same file is not kept twice: a second upload of identical bytes
- * answers 409 with the one already stored. A scan, test or recording that is not the owner's answers 400.
+ * answers 409 with the one already stored. A scan, test, recording or COA that is not the owner's answers 400.
  */
 export async function insertHealthDocument(
   owner: string,
@@ -96,12 +97,19 @@ export async function insertHealthDocument(
       );
       if (!found.rowCount) throw fail('That recording was not found.', 400);
     }
+    if (fields.medication_coa_id) {
+      const found = await client.query(
+        'SELECT 1 FROM medication_coas WHERE id = $1 AND user_id = $2',
+        [fields.medication_coa_id, owner]
+      );
+      if (!found.rowCount) throw fail('That COA was not found.', 400);
+    }
     try {
       const { rows } = await client.query(
         `INSERT INTO health_documents
            (id, user_id, kind, label, document_day, original_name, mime, size_bytes, sha256,
-            file_path, body_comp_scan_id, metabolic_test_id, ecg_recording_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+            file_path, body_comp_scan_id, metabolic_test_id, ecg_recording_id, medication_coa_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          RETURNING ${COLUMNS}`,
         [
           doc.id,
@@ -117,6 +125,7 @@ export async function insertHealthDocument(
           fields.body_comp_scan_id,
           fields.metabolic_test_id,
           fields.ecg_recording_id,
+          fields.medication_coa_id,
         ]
       );
       return view(rows[0] as Row);
@@ -207,7 +216,8 @@ export async function adoptHealthDocumentForEcg(
           SET kind = 'ecg_report', ecg_recording_id = $3,
               document_day = COALESCE(document_day, $4::date)
         WHERE id = $1 AND user_id = $2 AND body_comp_scan_id IS NULL
-          AND metabolic_test_id IS NULL AND ecg_recording_id IS NULL`,
+          AND metabolic_test_id IS NULL AND ecg_recording_id IS NULL
+          AND medication_coa_id IS NULL`,
       [id, owner, ecgRecordingId, documentDay]
     );
     return Boolean(rowCount);

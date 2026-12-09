@@ -65,6 +65,7 @@ import { usePreferences } from '@/contexts/PreferencesContext';
 import type { MedicationDetail } from '@/types/medications';
 import Glp1Coach from './Glp1Coach';
 import PeptideStock from './PeptideStock';
+import MedicationKitsCard from './MedicationKitsCard';
 import MedicationCosts from './MedicationCosts';
 import MedicationPrescriptions from './MedicationPrescriptions';
 import { useMedicationPrescriptionScope } from '@/hooks/Medications/useMedicationPrescriptions';
@@ -525,6 +526,9 @@ export default function Medications() {
       )}
       {activeTab === 'stock' && (
         <PeptideStock meds={stockMeds.length > 0 ? stockMeds : meds} />
+      )}
+      {activeTab === 'stock' && purchaseScope.ready && (
+        <MedicationKitsCard meds={stockMeds.length > 0 ? stockMeds : meds} />
       )}
       {activeTab === 'costs' && purchaseScope.ready && <MedicationCosts />}
       {activeTab === 'prescriptions' && prescriptionScope.ready && (

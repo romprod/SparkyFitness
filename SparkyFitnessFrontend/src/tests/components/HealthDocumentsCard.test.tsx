@@ -59,6 +59,7 @@ const doc = (patch: Partial<HealthDocument> = {}): HealthDocument => ({
   body_comp_scan_id: null,
   metabolic_test_id: null,
   ecg_recording_id: null,
+  medication_coa_id: null,
   uploaded_at: '2026-11-23T10:00:00.000Z',
   ...patch,
 });

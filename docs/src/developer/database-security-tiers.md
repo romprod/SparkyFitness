@@ -87,6 +87,11 @@ These tables contain highly sensitive credentials, API keys, SSO tokens, 2FA rec
 | `medication_purchase_vials` | Private invoice-to-existing-vial associations | Owner-only | Owner-only |
 | `medication_purchase_packs` | Private invoice-to-existing-pack associations | Owner-only | Owner-only |
 | `medication_purchase_operations` | Immutable create-operation receipts retained after invoice deletion | Owner INSERT only; no app UPDATE/DELETE | Owner-only |
+| `medication_kits` | A box of vials of one medicine (name, batch, vendor, received date, notes, optional invoice line); its QR code holds only the kit's address, which opens after sign-in | Owner-only | Owner-only |
+| `medication_kit_vials` | Which vials are in a kit and their numbers on it (a vial is in one kit at most) | Owner-only | Owner-only |
+| `medication_coas` | Certificates of analysis: lab, report code, batch, dates, identity, endotoxin, verification link, notes | Owner-only | Owner-only |
+| `medication_coa_components` | Each compound a COA measured: label mg, measured mg, purity % | Owner-only | Owner-only |
+| `medication_kit_coas` | Which COAs cover which kits | Owner-only | Owner-only |
 | `medication_change_audit` | Vial, invoice and prescription create/edit/delete log written by trigger, with the actor and the old and new fields; encrypted fields are kept as the encrypted envelope; none for changes made before it | Database trigger only; update/delete blocked except account cleanup | Owner-only |
 | `medication_reminder_settings` | Private dose reminder times and supplement choice | Owner-only | Owner-only |
 | `medication_reminder_sends` | Private record of which dose reminders were sent | Owner-only; the reminder job writes through the owner pool | Owner-only |

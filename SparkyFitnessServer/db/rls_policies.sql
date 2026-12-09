@@ -137,6 +137,11 @@ BEGIN
     'medication_purchase_items',
     'medication_purchase_vials',
     'medication_purchase_packs',
+    'medication_kits',
+    'medication_kit_vials',
+    'medication_coas',
+    'medication_coa_components',
+    'medication_kit_coas',
     'medication_stacks',
     'medication_stack_members',
     'medication_stack_schedules',
@@ -873,6 +878,12 @@ SELECT create_owner_policy('medication_purchases');
 SELECT create_owner_policy('medication_purchase_items');
 SELECT create_owner_policy('medication_purchase_vials');
 SELECT create_owner_policy('medication_purchase_packs');
+-- Kits (boxes of vials, which may name an invoice line) and certificates of analysis: owner only, like invoices.
+SELECT create_owner_policy('medication_kits');
+SELECT create_owner_policy('medication_kit_vials');
+SELECT create_owner_policy('medication_coas');
+SELECT create_owner_policy('medication_coa_components');
+SELECT create_owner_policy('medication_kit_coas');
 -- Vial, invoice and prescription change log: owner only, written by triggers (see 20261128120000_medication_change_audit.sql).
 SELECT create_owner_policy('medication_change_audit');
 SELECT create_owner_policy('medication_reminder_settings');

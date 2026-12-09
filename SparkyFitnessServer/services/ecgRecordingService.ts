@@ -121,6 +121,7 @@ async function storeOriginal(
         body_comp_scan_id: null,
         metabolic_test_id: null,
         ecg_recording_id: recordingId,
+        medication_coa_id: null,
       } satisfies HealthDocumentFields,
       actor
     );

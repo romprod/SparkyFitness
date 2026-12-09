@@ -16,6 +16,7 @@ export const healthDocumentsSchema = z.object({
   body_comp_scan_id: z.string().nullable().optional(),
   metabolic_test_id: z.string().nullable().optional(),
   ecg_recording_id: z.string().nullable().optional(),
+  medication_coa_id: z.string().nullable().optional(),
   created_at: z.date().optional(),
   updated_at: z.date().optional(),
 });
@@ -34,6 +35,7 @@ export const healthDocumentsInitializerSchema = z.object({
   body_comp_scan_id: z.string().nullable().optional(),
   metabolic_test_id: z.string().nullable().optional(),
   ecg_recording_id: z.string().nullable().optional(),
+  medication_coa_id: z.string().nullable().optional(),
   created_at: z.date().optional(),
   updated_at: z.date().optional(),
 });

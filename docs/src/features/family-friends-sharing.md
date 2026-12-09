@@ -157,6 +157,10 @@ Invoice headers, medication/consumable lines, vial associations and operation re
 
 Vial labelled mass is medication metadata and follows existing medication-management sharing permissions. It remains independent of stock/preparation values. This does not grant the delegate access to the owner's derived cost report: invoice and analytics endpoints remain private to the authenticated owner.
 
+### Medication kits and certificates of analysis
+
+Kits (a box of vials, usually one invoice line), their vial numbers, certificates of analysis (COAs) and which COAs cover which kits are private to the authenticated owner, like invoices. Medication-management and report-sharing grants do not expose them, and the kit pages and their API reject delegated or switched-profile contexts. A kit's QR code holds only the kit's address in Sparky; scanning it opens the kit only after the owner signs in, and nothing about the medicine is in the code. A COA's stored file is a health document of kind `coa`, owner-only like other stored originals. Reading a COA photo, or a PDF that holds the report only as a picture, sends that picture to the owner's own vision AI service, as lab-report and label scans do. A COA never changes a vial's strength, stock or dose history.
+
 ### Medication course history
 
 Manage Medications also covers explicitly created courses, reviewed revisions, lifecycle actions and legacy-rule handoffs. Course history follows the existing medication sharing permissions; Reports access can read it but does not grant medication writes. Handoff requires a review of the selected rules and a cutover date. Earlier actual doses remain unchanged and are never automatically linked to a new course. New course reminders are not available in an older native app merely because the website supports the course.

@@ -62,6 +62,7 @@ describe('what goes with the file', () => {
       body_comp_scan_id: id(1),
       metabolic_test_id: null,
       ecg_recording_id: null,
+      medication_coa_id: null,
     });
     expect(
       healthDocumentFieldsSchema.parse({
@@ -76,6 +77,7 @@ describe('what goes with the file', () => {
       body_comp_scan_id: null,
       metabolic_test_id: null,
       ecg_recording_id: null,
+      medication_coa_id: null,
     });
   });
 

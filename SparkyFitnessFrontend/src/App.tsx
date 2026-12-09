@@ -87,6 +87,12 @@ const Symptoms = lazyWithChunkRecovery(
 const Medications = lazyWithChunkRecovery(
   () => import('./pages/Medications/Medications')
 );
+const MedicationKitPage = lazyWithChunkRecovery(
+  () => import('./pages/Medications/MedicationKitPage')
+);
+const MedicationKitLabelsPage = lazyWithChunkRecovery(
+  () => import('./pages/Medications/MedicationKitLabelsPage')
+);
 const CyclePage = lazyWithChunkRecovery(
   () => import('./pages/Cycle/CyclePage')
 );
@@ -525,6 +531,24 @@ const router = createBrowserRouter([
             element: (
               <FeatureRoute feature="medications">
                 <Medications />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'medications/kits/:id',
+            element: (
+              <FeatureRoute feature="medications">
+                <MedicationKitPage />
+              </FeatureRoute>
+            ),
+            ErrorBoundary: RouteErrorBoundary,
+          },
+          {
+            path: 'medications/kits/:id/labels',
+            element: (
+              <FeatureRoute feature="medications">
+                <MedicationKitLabelsPage />
               </FeatureRoute>
             ),
             ErrorBoundary: RouteErrorBoundary,
