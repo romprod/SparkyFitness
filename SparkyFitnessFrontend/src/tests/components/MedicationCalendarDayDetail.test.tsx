@@ -21,6 +21,17 @@ const mockCreate = jest.fn(),
   mockReadHook = jest.fn(),
   mockFullEditor = jest.fn();
 const mockDailyLog = jest.fn();
+const mockLogInjection = jest.fn();
+let mockBlends: unknown[] = [];
+jest.mock('@/hooks/Medications/useMedicationBlends', () => ({
+  useMedicationBlends: () => ({ data: mockBlends }),
+}));
+jest.mock('@/pages/Medications/Glp1QuickLogDialog', () => ({
+  __esModule: true,
+  default: ({ onConfirm }: { onConfirm: (site: string) => void }) => (
+    <button onClick={() => onConfirm('left_thigh')}>Confirm injection</button>
+  ),
+}));
 let mockNightEntries: unknown[] | undefined;
 jest.mock('@/pages/Medications/MedicationDailyLog', () => ({
   __esModule: true,
@@ -57,6 +68,11 @@ jest.mock('@/hooks/Medications/useMedicationLogWeek', () => ({
   },
 }));
 jest.mock('@/hooks/useMedications', () => ({
+  useLogGlpInjectionEntryMutation: () => ({
+    mutate: mockLogInjection,
+    isPending: false,
+    isError: false,
+  }),
   useCreateMedicationEntryMutation: () => ({
     mutate: mockCreate,
     isPending: false,
@@ -121,6 +137,9 @@ beforeEach(() => {
   mockRead = undefined;
   mockNightEntries = undefined;
   mockDailyLog.mockReset();
+  mockLogInjection.mockReset();
+  mockCreate.mockReset();
+  mockBlends = [];
   [
     mockUpdate,
     mockUpdateInjection,
@@ -320,6 +339,56 @@ describe('adding a dose for a past day', () => {
       status: 'taken',
       entry_date: '2026-11-17',
       taken_at: '2026-11-17T21:00:00.000Z',
+    });
+  });
+
+  it('records a stock injectable as an injection with its amount and site', () => {
+    const blend = {
+      ...courseMedication,
+      id: calendarIds.med,
+      display_name: 'Tesa blend',
+      type_id: 'injection',
+      dose_amount: 1.3,
+      dose_unit: 'mg',
+      is_active: true,
+      is_glp1: false,
+      schedules: [],
+    };
+    const ingredient = {
+      ...blend,
+      id: 'ingredient',
+      display_name: 'Tesamorelin',
+      dose_amount: null,
+    };
+    mockBlends = [
+      {
+        blend_medication_id: calendarIds.med,
+        components: [{ component_medication_id: 'ingredient' }],
+      },
+    ];
+    const p = props(calendarWeek({ actuals: [], planned_slots: [] }));
+    renderDetail({
+      ...p,
+      medications: [blend, ingredient] as unknown as typeof p.medications,
+    });
+    fireEvent.keyDown(screen.getByLabelText('Medication or supplement'), {
+      key: 'Enter',
+    });
+    expect(
+      screen.queryByRole('option', { name: 'Tesamorelin' })
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: 'Tesa blend' }));
+    expect(screen.getByLabelText('Dose (mg)')).toHaveValue(1.3);
+    fireEvent.click(screen.getByRole('button', { name: 'Record dose' }));
+    expect(mockCreate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm injection' }));
+    expect(mockLogInjection.mock.calls[0][0]).toMatchObject({
+      medication_id: calendarIds.med,
+      dose_mg: 1.3,
+      deduct_pen: true,
+      site: 'left_thigh',
+      entry_date: '2026-11-17',
+      injected_at: '2026-11-17T12:00:00.000Z',
     });
   });
 

@@ -539,6 +539,7 @@ export default function MedicationCalendarDayDetail({
                   <MedicationAddDoseForDay
                     day={day}
                     medicationId={medicationId}
+                    planned={planned}
                     medications={medications.filter(
                       (med) =>
                         subtype === 'all' ||

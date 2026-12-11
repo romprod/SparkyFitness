@@ -43,7 +43,15 @@ jest.mock('@/hooks/CheckIn/useSleep', () => ({
 jest.mock('@/hooks/useSymptoms', () => ({
   useSymptomEntries: () => ({ data: [] }),
 }));
+jest.mock('@/hooks/Medications/useMedicationBlends', () => ({
+  useMedicationBlends: () => ({ data: [] }),
+}));
 jest.mock('@/hooks/useMedications', () => ({
+  useLogGlpInjectionEntryMutation: () => ({
+    mutate: jest.fn(),
+    isPending: false,
+    isError: false,
+  }),
   useMedicationEntries: () => ({ data: [] }),
   useCreateMedicationEntryMutation: () => ({
     mutate: jest.fn(),

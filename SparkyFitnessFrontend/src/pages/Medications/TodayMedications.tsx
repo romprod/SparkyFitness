@@ -101,6 +101,7 @@ import type {
 import { MedTypeIcon } from './AddMedicationDialog';
 import GlpDailyCheckIn from './GlpDailyCheckIn';
 import Glp1QuickLogDialog from './Glp1QuickLogDialog';
+import { ingredientOnlyIds } from './blendIngredients';
 import { useMedicationBlends } from '@/hooks/Medications/useMedicationBlends';
 import { useMedicationCourseDue } from '@/hooks/Medications/useMedicationCourses';
 import MedicationCycleBanner from './MedicationCycleBanner';
@@ -390,11 +391,7 @@ export default function TodayMedications({
         blend.components.length > 0 && active.has(blend.blend_medication_id)
     );
     const blendIds = new Set(held.map((blend) => blend.blend_medication_id));
-    const ingredientIds = new Set(
-      held.flatMap((blend) =>
-        blend.components.map((part) => part.component_medication_id)
-      )
-    );
+    const ingredientOnly = ingredientOnlyIds(meds, blends);
     return meds.filter((m) => {
       if (!m.is_active) return false;
       // Exclude if it's currently due today to prevent showing it twice
@@ -407,9 +404,8 @@ export default function TodayMedications({
         plannedMedicationIds.has(m.id)
       )
         return false;
-      if (!m.schedules || m.schedules.length === 0)
-        // A record that only names a blend's ingredient has no dose of its own to log.
-        return !(ingredientIds.has(m.id) && m.dose_amount == null);
+      if (ingredientOnly.has(m.id)) return false;
+      if (!m.schedules || m.schedules.length === 0) return true;
       return m.schedules.some(
         (s: MedicationSchedule) => s.schedule_type_id === 'prn'
       );
