@@ -101,6 +101,7 @@ import type {
 import { MedTypeIcon } from './AddMedicationDialog';
 import GlpDailyCheckIn from './GlpDailyCheckIn';
 import Glp1QuickLogDialog from './Glp1QuickLogDialog';
+import { useMedicationBlends } from '@/hooks/Medications/useMedicationBlends';
 import { useMedicationCourseDue } from '@/hooks/Medications/useMedicationCourses';
 import MedicationCycleBanner from './MedicationCycleBanner';
 import MedicationCourseDoseDialog from './MedicationCourseDoseDialog';
@@ -381,22 +382,39 @@ export default function TodayMedications({
       ),
     [courseDue.data?.courses, selectedDate]
   );
+  const blends = useMedicationBlends().data;
   const prnMeds = useMemo(() => {
+    const active = new Set(meds.filter((m) => m.is_active).map((m) => m.id));
+    const held = (blends ?? []).filter(
+      (blend) =>
+        blend.components.length > 0 && active.has(blend.blend_medication_id)
+    );
+    const blendIds = new Set(held.map((blend) => blend.blend_medication_id));
+    const ingredientIds = new Set(
+      held.flatMap((blend) =>
+        blend.components.map((part) => part.component_medication_id)
+      )
+    );
     return meds.filter((m) => {
       if (!m.is_active) return false;
       // Exclude if it's currently due today to prevent showing it twice
       if (dueDoses.some((d) => d.medication.id === m.id)) return false;
+      // A blend is one injection that can be taken outside its plan, so it stays loggable on
+      // the days the plan does not ask for it.
+      if (blendIds.has(m.id)) return true;
       if (
         m.user_id === courseDue.scope.ownerId &&
         plannedMedicationIds.has(m.id)
       )
         return false;
-      if (!m.schedules || m.schedules.length === 0) return true;
+      if (!m.schedules || m.schedules.length === 0)
+        // A record that only names a blend's ingredient has no dose of its own to log.
+        return !(ingredientIds.has(m.id) && m.dose_amount == null);
       return m.schedules.some(
         (s: MedicationSchedule) => s.schedule_type_id === 'prn'
       );
     });
-  }, [meds, dueDoses, plannedMedicationIds, courseDue.scope.ownerId]);
+  }, [meds, blends, dueDoses, plannedMedicationIds, courseDue.scope.ownerId]);
 
   // Split the ALREADY subtype-filtered lists for the two Log cards. Partitioning at
   // render time rather than re-deriving keeps the adherence overview, the progress

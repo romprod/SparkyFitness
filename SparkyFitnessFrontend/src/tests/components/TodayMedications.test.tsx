@@ -64,6 +64,10 @@ jest.mock('@/hooks/Medications/useMedicationCourses', () => ({
   }),
   useMedicationCourseScope: () => mockScope,
 }));
+let mockBlends: unknown[] = [];
+jest.mock('@/hooks/Medications/useMedicationBlends', () => ({
+  useMedicationBlends: () => ({ data: mockBlends }),
+}));
 let mockPacks: Array<Record<string, unknown>> = [];
 jest.mock('@/hooks/Medications/useMedicationPacks', () => ({
   useMedicationPacks: () => ({
@@ -107,6 +111,7 @@ beforeEach(() => {
   mockSlots = [];
   mockFulfilled = [];
   mockCourses = [];
+  mockBlends = [];
   mockScope.canWrite = true;
   mockScope.key = 'scope-1';
   mockCreateEntry.mockReset();
@@ -933,6 +938,75 @@ describe('as-needed list and running plans', () => {
     expect(
       screen.getByRole('button', { name: 'Log Intake' })
     ).toBeInTheDocument();
+  });
+});
+
+describe('as-needed list and blends', () => {
+  const med = (
+    id: string,
+    name: string,
+    dose: number | null
+  ): MedicationDetail => ({
+    ...medWithDose('09:00'),
+    id,
+    name,
+    dose_amount: dose,
+    schedules: [],
+  });
+  const blend = med('blend', 'Tesa blend', 1.3);
+  const ingredient = med('part', 'Tesamorelin', null);
+  const renderDay = (meds: MedicationDetail[]) => {
+    mockBlends = [
+      {
+        blend_medication_id: 'blend',
+        components: [{ component_medication_id: 'part' }],
+      },
+    ];
+    render(
+      <TodayMedications
+        selectedDate="2026-11-21"
+        today="2026-11-21"
+        meds={meds}
+        entries={[]}
+        recentEntries={[]}
+        loadingMeds={false}
+        loadingEntries={false}
+        onSelectDate={jest.fn()}
+      />
+    );
+  };
+  it('offers a planned blend on a day the plan does not ask for it', () => {
+    mockCourses = [
+      {
+        medication_id: 'blend',
+        deleted_at: null,
+        current_revision_id: 'revision-1',
+        revisions: [
+          {
+            id: 'revision-1',
+            deleted_at: null,
+            status: 'active',
+            start_date: '2026-11-01',
+            end_date: null,
+          },
+        ],
+      },
+    ];
+    renderDay([blend]);
+    expect(screen.getByText('Tesa blend')).toBeInTheDocument();
+  });
+  it('hides a record that only names an ingredient of a blend', () => {
+    renderDay([blend, ingredient]);
+    expect(screen.getByText('Tesa blend')).toBeInTheDocument();
+    expect(screen.queryByText('Tesamorelin')).not.toBeInTheDocument();
+  });
+  it('keeps an ingredient that has a dose of its own', () => {
+    renderDay([blend, med('part', 'Tesamorelin', 1)]);
+    expect(screen.getByText('Tesamorelin')).toBeInTheDocument();
+  });
+  it('keeps the ingredient when its blend is not listed', () => {
+    renderDay([ingredient]);
+    expect(screen.getByText('Tesamorelin')).toBeInTheDocument();
   });
 });
 
