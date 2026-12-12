@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import type { MedicationCoaDraft } from '@workspace/shared';
 import MedicationCoaDialog from '@/pages/Medications/MedicationCoaDialog';
-import { kit, kitId } from './kitTestKit';
+import { coa, kit, kitId } from './kitTestKit';
 
 const docId = '00000000-0000-4000-a000-0000000000f1';
 
@@ -11,8 +11,20 @@ jest.mock('react-i18next', () =>
 );
 const mockReadFile = jest.fn();
 const mockSave = jest.fn();
+const mockKeep = jest.fn();
+const mockRelease = jest.fn();
+const mockSetBatch = jest.fn();
+const mockToast = jest.fn();
+jest.mock('@/hooks/use-toast', () => ({
+  toast: (args: unknown) => mockToast(args),
+}));
 jest.mock('@/hooks/Medications/useMedicationKits', () => ({
-  useReadCoaFile: () => ({ mutateAsync: mockReadFile, isPending: false }),
+  useCoaUploads: () => ({
+    read: mockReadFile,
+    keep: mockKeep,
+    release: mockRelease,
+  }),
+  useSetKitBatch: () => ({ mutateAsync: mockSetBatch, isPending: false }),
   useSaveMedicationCoa: () => ({ mutateAsync: mockSave, isPending: false }),
 }));
 
@@ -59,6 +71,10 @@ beforeEach(() => {
     draft: draft(),
   });
   mockSave.mockReset().mockResolvedValue({});
+  mockKeep.mockReset();
+  mockRelease.mockReset();
+  mockSetBatch.mockReset().mockResolvedValue(undefined);
+  mockToast.mockReset();
 });
 
 describe('MedicationCoaDialog', () => {
@@ -140,5 +156,75 @@ describe('MedicationCoaDialog', () => {
         /The report’s lot \(TST5-0042\) is not this kit’s batch \(OTHER-1\)/
       )
     ).toBeInTheDocument();
+    // The kit has a batch already, so there is nothing to offer.
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+
+  it('sets the batch of a kit that has none, after the COA is saved', async () => {
+    const onClose = jest.fn();
+    render(<MedicationCoaDialog kit={kit()} onClose={onClose} />);
+    upload();
+    expect(
+      await screen.findByRole('checkbox', {
+        name: 'Also set this kit’s batch to TST5-0042',
+      })
+    ).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mockKeep).toHaveBeenCalledWith(docId);
+    expect(mockSetBatch).toHaveBeenCalledWith({
+      id: kitId,
+      batchCode: 'TST5-0042',
+    });
+    expect(mockSave.mock.invocationCallOrder[0]!).toBeLessThan(
+      mockSetBatch.mock.invocationCallOrder[0]!
+    );
+  });
+
+  it('leaves the kit’s batch alone when unticked, and for an old COA unless ticked', async () => {
+    const onClose = jest.fn();
+    const view = render(<MedicationCoaDialog kit={kit()} onClose={onClose} />);
+    upload();
+    fireEvent.click(await screen.findByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    view.unmount();
+
+    render(<MedicationCoaDialog kit={kit()} coa={coa()} onClose={onClose} />);
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2));
+    expect(mockSetBatch).not.toHaveBeenCalled();
+  });
+
+  it('closes and says so when the COA is saved but the batch is not', async () => {
+    mockSetBatch.mockRejectedValue(new Error('offline'));
+    const onClose = jest.fn();
+    render(<MedicationCoaDialog kit={kit()} onClose={onClose} />);
+    upload();
+    await screen.findByRole('checkbox');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'The kit’s batch was not set' })
+    );
+    expect(mockRelease).not.toHaveBeenCalled();
+  });
+
+  it('gives the file back for removal when the save fails, and stays open', async () => {
+    mockSave.mockRejectedValue(new Error('Server said no'));
+    const onClose = jest.fn();
+    render(<MedicationCoaDialog kit={kit()} onClose={onClose} />);
+    upload();
+    await screen.findByRole('checkbox');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Server said no'
+    );
+    expect(mockRelease).toHaveBeenCalledWith(docId);
+    expect(mockSetBatch).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 });

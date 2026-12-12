@@ -8,7 +8,7 @@ import {
   uploadHealthDocument,
 } from '@/api/Labs/healthDocumentService';
 
-const documentKeys = {
+export const healthDocumentKeys = {
   all: ['health-documents'] as const,
   list: (userId?: string) => ['health-documents', { userId }] as const,
 };
@@ -17,7 +17,7 @@ const documentKeys = {
 export const useHealthDocuments = () => {
   const { activeUserId } = useActiveUser();
   return useQuery({
-    queryKey: documentKeys.list(activeUserId ?? undefined),
+    queryKey: healthDocumentKeys.list(activeUserId ?? undefined),
     queryFn: ({ signal }) => listHealthDocuments(signal),
     select: (data) => data.health_documents,
   });
@@ -25,7 +25,7 @@ export const useHealthDocuments = () => {
 
 const useInvalidate = () => {
   const client = useQueryClient();
-  return () => client.invalidateQueries({ queryKey: documentKeys.all });
+  return () => client.invalidateQueries({ queryKey: healthDocumentKeys.all });
 };
 
 export const useUploadHealthDocumentMutation = () => {

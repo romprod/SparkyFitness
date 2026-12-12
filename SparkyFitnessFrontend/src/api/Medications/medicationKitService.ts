@@ -15,6 +15,7 @@ import {
 } from '@workspace/shared';
 import { apiCall, HttpApiError } from '@/api/api';
 import {
+  deleteHealthDocument,
   listHealthDocuments,
   uploadHealthDocument,
 } from '@/api/Labs/healthDocumentService';
@@ -58,6 +59,28 @@ export const updateMedicationKit = async (
     .object({ kit: medicationKitDetailSchema })
     .parse(await apiCall(`${base}/${id}`, { method: 'PUT', body, ...quiet }))
     .kit;
+
+/**
+ * Gives a kit its batch when it has none. The kit is read again first and everything else about
+ * it is sent back as it is now, because an update replaces the whole kit. A batch already there
+ * is left alone.
+ */
+export const setKitBatch = async (
+  id: string,
+  batchCode: string
+): Promise<void> => {
+  const kit = await getMedicationKit(id);
+  if (kit.batch_code) return;
+  await updateMedicationKit(id, {
+    label: kit.label,
+    batch_code: batchCode,
+    vendor: kit.vendor,
+    received_date: kit.received_date,
+    notes: kit.notes,
+    purchase_item_id: kit.purchase?.purchase_item_id ?? null,
+    vials: kit.vials.map((v) => ({ pen_id: v.pen_id, position: v.position })),
+  });
+};
 
 export const deleteMedicationKit = (id: string): Promise<void> =>
   apiCall(`${base}/${id}`, { method: 'DELETE', ...quiet });
@@ -127,21 +150,25 @@ const isFree = (doc: HealthDocument) =>
 /**
  * Stores a COA's file as a health document. The same bytes are never stored twice: when the file
  * is already there and not tied to anything, that copy is used; when it is already on another
- * record, that is an error to show.
+ * record, that is an error to show. `created` tells a new file from one that was already there,
+ * which is not this upload's to remove.
  */
-export async function storeCoaFile(file: File): Promise<HealthDocument> {
+export async function storeCoaFile(
+  file: File
+): Promise<{ document: HealthDocument; created: boolean }> {
   try {
-    return await uploadHealthDocument(file, {
+    const document = await uploadHealthDocument(file, {
       kind: 'coa',
       label: file.name.replace(/\.[^.]+$/, '').slice(0, 100),
     });
+    return { document, created: true };
   } catch (error) {
     if (!(error instanceof HttpApiError) || error.status !== 409) throw error;
     const { health_documents } = await listHealthDocuments();
     const same = health_documents.find(
       (doc) => doc.original_name === file.name && doc.size_bytes === file.size
     );
-    if (same && isFree(same)) return same;
+    if (same && isFree(same)) return { document: same, created: false };
     throw new Error(
       same?.medication_coa_id
         ? 'This file is already on another COA.'
@@ -149,4 +176,16 @@ export async function storeCoaFile(file: File): Promise<HealthDocument> {
       { cause: error }
     );
   }
+}
+
+/**
+ * Removes COA files that were stored but never saved with a COA. Each is looked up first: one that
+ * a record now holds (a save whose answer was lost, say) is kept.
+ */
+export async function discardCoaFiles(ids: string[]): Promise<void> {
+  if (ids.length === 0) return;
+  const { health_documents } = await listHealthDocuments();
+  for (const doc of health_documents)
+    if (ids.includes(doc.id) && doc.kind === 'coa' && isFree(doc))
+      await deleteHealthDocument(doc.id);
 }

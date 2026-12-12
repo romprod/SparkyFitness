@@ -10,6 +10,7 @@ import {
   type MedicationKitDetail,
 } from '@workspace/shared';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -22,9 +23,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import {
-  useReadCoaFile,
+  useCoaUploads,
   useSaveMedicationCoa,
+  useSetKitBatch,
 } from '@/hooks/Medications/useMedicationKits';
+import { toast } from '@/hooks/use-toast';
 import { CoaComponentCheck } from './MedicationCoaChecks';
 
 type Row = {
@@ -86,8 +89,8 @@ function kitLabelMass(kit: MedicationKitDetail): number | null {
 }
 
 /**
- * Adds a certificate of analysis to a kit, or edits one. A PDF is read on the server into a draft
- * to check; a photo is kept and its figures typed in. Nothing is saved until Save.
+ * Adds a certificate of analysis to a kit, or edits one. Its file is read on the server into a
+ * draft to check. Nothing is saved until Save; a file uploaded here and not saved is removed.
  */
 export default function MedicationCoaDialog({
   kit,
@@ -100,7 +103,11 @@ export default function MedicationCoaDialog({
 }) {
   const { t } = useTranslation();
   const save = useSaveMedicationCoa();
-  const readFile = useReadCoaFile();
+  const uploads = useCoaUploads();
+  const setBatch = useSetKitBatch();
+  const [saving, setSaving] = useState(false);
+  // Offered when the kit has no batch; ticked for a new COA, left to the person for an old one.
+  const [useBatch, setUseBatch] = useState(!coa);
   const fileRef = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<'start' | 'form'>(coa ? 'form' : 'start');
   const [documentId, setDocumentId] = useState<string | null>(null);
@@ -198,7 +205,9 @@ export default function MedicationCoaDialog({
     try {
       // A PDF's text is read on the server; a photo, or a PDF that is only a picture, is read by
       // the owner's AI service when they have one. Either way the draft says what happened.
-      const { document, draft } = await readFile.mutateAsync(file);
+      const result = await uploads.read(file);
+      if (!result) return;
+      const { document, draft } = result;
       setDocumentId(document.id);
       setFileName(file.name);
       applyDraft(draft);
@@ -214,6 +223,9 @@ export default function MedicationCoaDialog({
       setReading(false);
     }
   };
+
+  const newBatch = fields.batch_code.trim();
+  const offerBatch = !kit.batch_code && newBatch !== '';
 
   const submit = async () => {
     setError(null);
@@ -271,6 +283,9 @@ export default function MedicationCoaDialog({
       );
       return;
     }
+    const held = coa ? null : documentId;
+    setSaving(true);
+    if (held) uploads.keep(held);
     try {
       if (coa) {
         const { kit_ids: _k, document_id: _d, ...body } = parsed.data;
@@ -278,14 +293,36 @@ export default function MedicationCoaDialog({
       } else {
         await save.mutateAsync({ body: parsed.data });
       }
-      onClose();
     } catch (e) {
+      if (held) uploads.release(held);
+      setSaving(false);
       setError(
         e instanceof Error
           ? e.message
           : t('medications.coa.saveFailed', 'Could not save the COA.')
       );
+      return;
     }
+    // The COA is saved by now, so a failure here is said but does not keep the form open.
+    if (offerBatch && useBatch) {
+      try {
+        await setBatch.mutateAsync({ id: kit.id, batchCode: newBatch });
+      } catch {
+        toast({
+          title: t(
+            'medications.coa.batchNotSet',
+            'The kit’s batch was not set'
+          ),
+          description: t(
+            'medications.coa.batchNotSetHelp',
+            'The COA is saved. Add the batch {{batch}} with Edit kit.',
+            { batch: newBatch }
+          ),
+          variant: 'destructive',
+        });
+      }
+    }
+    onClose();
   };
 
   const field = (
@@ -305,7 +342,7 @@ export default function MedicationCoaDialog({
   );
 
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>
@@ -423,6 +460,19 @@ export default function MedicationCoaDialog({
                 maxLength: 300,
               })}
             </div>
+            {offerBatch && (
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={useBatch}
+                  onCheckedChange={(v) => setUseBatch(v === true)}
+                />
+                {t(
+                  'medications.coa.setKitBatch',
+                  'Also set this kit’s batch to {{batch}}',
+                  { batch: newBatch }
+                )}
+              </label>
+            )}
             {field(
               'verify_url',
               t('medications.coa.verifyUrl', 'Verification link'),
@@ -549,11 +599,11 @@ export default function MedicationCoaDialog({
         )}
 
         <DialogFooter>
-          <Button variant="outline" onClick={onClose} disabled={save.isPending}>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
             {t('common.cancel', 'Cancel')}
           </Button>
           {step === 'form' && (
-            <Button onClick={submit} disabled={save.isPending}>
+            <Button onClick={submit} disabled={saving}>
               {t('common.save', 'Save')}
             </Button>
           )}

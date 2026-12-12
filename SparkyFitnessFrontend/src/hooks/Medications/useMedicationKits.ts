@@ -1,3 +1,4 @@
+import { useCallback, useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   MedicationCoaCreateInput,
@@ -6,18 +7,21 @@ import type {
   MedicationKitUpdateInput,
 } from '@workspace/shared';
 import { useAuth } from '@/hooks/useAuth';
+import { healthDocumentKeys } from '@/hooks/Labs/useHealthDocuments';
 import {
   createKitsFromPurchases,
   createMedicationCoa,
   createMedicationKit,
   deleteMedicationCoa,
   deleteMedicationKit,
+  discardCoaFiles,
   getMedicationKit,
   linkKitCoa,
   listMedicationCoas,
   listMedicationKitCandidates,
   listMedicationKits,
   readCoaDocument,
+  setKitBatch,
   storeCoaFile,
   unlinkKitCoa,
   updateMedicationCoa,
@@ -134,16 +138,68 @@ export const useLinkKitCoa = () =>
     }) => (link ? linkKitCoa(kitId, coaId) : unlinkKitCoa(kitId, coaId))
   );
 
-/**
- * Stores a COA's file and reads it into a draft to check. Nothing is saved as a COA yet; the
- * stored file waits, untied, until the COA is saved with it.
- */
-export const useReadCoaFile = () =>
-  useMutation({
-    mutationFn: async (file: File) => {
-      const document = await storeCoaFile(file);
-      const draft = await readCoaDocument(document.id);
-      return { document, draft };
-    },
+/** Sets a kit's batch from its COA, when the kit has none. The caller shows a failure. */
+export const useSetKitBatch = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, batchCode }: { id: string; batchCode: string }) =>
+      setKitBatch(id, batchCode),
+    onSuccess: () =>
+      client.invalidateQueries({ queryKey: medicationKitKeys.all }),
     meta: { silentError: true },
   });
+};
+
+/**
+ * A COA dialog's uploads. `read` stores a file and reads it into a draft to check. Files stored
+ * here that no COA was saved with are removed when the dialog goes away, however it goes: closed,
+ * navigated from, or closed while a file was still being stored. A file that was already stored
+ * is never removed. `keep` holds one back while a COA is saved with it; `release` undoes that
+ * when the save fails.
+ */
+export const useCoaUploads = () => {
+  const client = useQueryClient();
+  const unsaved = useRef(new Set<string>());
+  const held = useRef(new Set<string>());
+  const open = useRef(true);
+
+  const discard = useCallback(async () => {
+    const ids = [...unsaved.current];
+    if (ids.length === 0) return;
+    unsaved.current.clear();
+    try {
+      await discardCoaFiles(ids);
+    } catch {
+      // Left behind (offline, say): it stays under Labs documents, where it can be deleted.
+    }
+    await client.invalidateQueries({ queryKey: healthDocumentKeys.all });
+  }, [client]);
+
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+      void discard();
+    };
+  }, [discard]);
+
+  const read = async (file: File) => {
+    const { document, created } = await storeCoaFile(file);
+    if (created) unsaved.current.add(document.id);
+    if (!open.current) {
+      await discard();
+      return null;
+    }
+    const draft = await readCoaDocument(document.id);
+    return { document, draft };
+  };
+  const keep = (id: string) => {
+    if (unsaved.current.delete(id)) held.current.add(id);
+  };
+  const release = (id: string) => {
+    if (!held.current.delete(id)) return;
+    unsaved.current.add(id);
+    if (!open.current) void discard();
+  };
+  return { read, keep, release };
+};
