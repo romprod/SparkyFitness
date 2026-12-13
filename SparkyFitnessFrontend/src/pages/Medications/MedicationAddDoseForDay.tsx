@@ -42,7 +42,7 @@ export default function MedicationAddDoseForDay({
   medicationId?: string;
   /** The day's planned doses, which give an injection its starting amount. */
   planned?: readonly {
-    medication_id: string;
+    medication_id: string | null;
     dose_amount: number | string | null;
   }[];
 }) {
