@@ -66,7 +66,8 @@ export async function readCoaDocument(
     const read = await readCoaImage(owner, bytes, found.mime, actorIsAdmin);
     return read.ok ? read.draft : empty(read.message);
   }
-  const text = await readPdfRowText(bytes);
+  // pdf.js empties the array it is given, and the report picture is read from the same file below.
+  const text = await readPdfRowText(bytes.slice());
   if (text.kind === 'too_many_pages')
     return empty(
       `This PDF has ${text.pages} pages, more than a COA. Type the figures in from the report.`
