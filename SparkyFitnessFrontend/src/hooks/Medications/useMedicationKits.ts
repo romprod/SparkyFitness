@@ -9,6 +9,7 @@ import type {
 import { useAuth } from '@/hooks/useAuth';
 import { healthDocumentKeys } from '@/hooks/Labs/useHealthDocuments';
 import {
+  attachCoaFile,
   createKitsFromPurchases,
   createMedicationCoa,
   createMedicationKit,
@@ -121,6 +122,20 @@ export const useSaveMedicationCoa = () =>
       body: Partial<MedicationCoaCreateInput & MedicationCoaUpdateInput>;
     }) => (id ? updateMedicationCoa(id, body) : createMedicationCoa(body))
   );
+
+export const useAttachCoaFile = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, file }: { id: string; file: File }) =>
+      attachCoaFile(id, file),
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: medicationKitKeys.all }),
+        client.invalidateQueries({ queryKey: healthDocumentKeys.all }),
+      ]),
+    meta: { silentError: true },
+  });
+};
 
 export const useDeleteMedicationCoa = () =>
   useKitWrite((id: string) => deleteMedicationCoa(id));

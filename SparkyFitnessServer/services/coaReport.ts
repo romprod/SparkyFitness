@@ -171,6 +171,69 @@ function readings(rest: string, unit: 'mg' | '%'): number[] {
     .filter((n): n is number => n !== null);
 }
 
+const nameKey = (name: string) =>
+  cleanCompoundName(name)
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+
+/**
+ * The amount a blend's sample name claims for one of its parts: "Alpha 10mg / Beta 5mg", or the
+ * names first and the amounts after in the same order, "Alpha/Beta 10mg/5mg". Null when the name
+ * does not say which amount is which.
+ */
+export function blendLabelMass(
+  product: string | null,
+  name: string
+): number | null {
+  const wanted = nameKey(name);
+  if (!product || !wanted) return null;
+  const zipped =
+    /^(\D+?)\s*((?:\d+(?:[.,]\d+)?\s*(?:mg)?\s*[/+]\s*)+\d+(?:[.,]\d+)?\s*mg)\b/i.exec(
+      product
+    );
+  if (!zipped) {
+    // Every part has to print its own amount, or one total could be taken for a part's.
+    const parts = product.split(/\s*(?:[/+&,;]|\band\b)\s*/i);
+    const masses = parts.map(labelMassFromName);
+    if (parts.length < 2 || masses.includes(null)) return null;
+    const at = parts.findIndex(
+      (part) =>
+        nameKey(part.split(/\(?\s*\d+(?:[.,]\d+)?\s*mg\b/i)[0]!) === wanted
+    );
+    return at < 0 ? null : masses[at]!;
+  }
+  const names = zipped[1]!.split(/\s*[/+&]\s*/);
+  const masses = [...zipped[2]!.matchAll(/\d+(?:[.,]\d+)?/g)].map((m) =>
+    number(m[0])
+  );
+  if (names.length !== masses.length) return null;
+  const at = names.findIndex((n) => nameKey(n) === wanted);
+  return at < 0 ? null : (masses[at] ?? null);
+}
+
+/** A result per kilo or per litre is a contaminant or a concentration, not a vial's content. */
+const PER_AMOUNT = /^\d+(?:[.,]\d+)?\s*mg\s*\/\s*(?:kg|g|m?l)\b/i;
+const METAL_NAME = /^(?:As|Cd|Pb|Hg|Arsenic|Cadmium|Lead|Mercury)$/i;
+
+/**
+ * A result row's amounts, without a strength printed before them: in "Alpha 10mg 10.12 mg" the
+ * 10 mg is what the vial claims. Replicates are printed to the same precision or with a separator.
+ */
+function splitStrength(rest: string): {
+  strength: number | null;
+  rest: string;
+} {
+  const m = /^(\d+)(?:[.,](\d+))?\s*mg\s*\)?\s+(?=\d+[.,](\d+)\s*mg\b)/i.exec(
+    rest
+  );
+  if (!m || (m[2]?.length ?? 0) >= m[3]!.length)
+    return { strength: null, rest };
+  return {
+    strength: number(m[2] ? `${m[1]}.${m[2]}` : m[1]!),
+    rest: rest.slice(m[0].length),
+  };
+}
+
 /** Heavy metals as a lab prints them, one row each: "Pb not detected.", "Hg: 0.02 ppm". */
 const METAL_ROW =
   /^(As|Cd|Pb|Hg|Arsenic|Cadmium|Lead|Mercury)\s*:?\s+((?:not\s+detected|n\.?d\.?|<?\s*\d[^,;]*?)\.?)$/i;
@@ -348,18 +411,24 @@ export function readCoaText(text: string): MedicationCoaDraft {
   const distinctPurities = new Set(purityRows.map((list) => mean(list)));
 
   // "Compound 10.21 mg" rows: one is the product; several are a blend, one component each.
-  const componentRows: { name: string; mg: number[] }[] = [];
+  const componentRows: {
+    name: string;
+    mg: number[];
+    strength: number | null;
+  }[] = [];
   for (const row of rows) {
     const m =
       /^([A-Za-z][A-Za-z0-9 \-+/()]{1,60}?)\s*[:\s]\s*(\d+(?:[.,]\d+)?\s*mg\b.*)$/i.exec(
         row
       );
     if (!m || COMPONENT_EXCLUDE.test(m[1]!.trim())) continue;
-    const mg = readings(m[2]!, 'mg');
-    if (mg.length === 0) continue;
     const name = m[1]!.trim();
+    if (METAL_NAME.test(name) || PER_AMOUNT.test(m[2]!)) continue;
+    const { strength, rest } = splitStrength(m[2]!);
+    const mg = readings(rest, 'mg');
+    if (mg.length === 0) continue;
     if (!componentRows.some((c) => c.name.toLowerCase() === name.toLowerCase()))
-      componentRows.push({ name, mg });
+      componentRows.push({ name, mg, strength });
   }
 
   const net =
@@ -378,8 +447,11 @@ export function readCoaText(text: string): MedicationCoaDraft {
     draft.components = componentRows.slice(0, 10).map((c) => {
       replicateNote(c.name, c.mg);
       return {
-        name: c.name,
-        label_mg: null,
+        name: cleanCompoundName(c.name),
+        label_mg:
+          c.strength ??
+          labelMassFromName(c.name) ??
+          blendLabelMass(product, c.name),
         measured_mg: measured(c.mg),
         purity_pct: distinctPurities.size === 1 ? purity : null,
         measured_readings: c.mg.length > 1 ? c.mg : [],
@@ -392,7 +464,11 @@ export function readCoaText(text: string): MedicationCoaDraft {
       );
   } else if (componentRows.length === 1 || net || purity !== null || product) {
     const row = componentRows[0];
-    if (row) replicateNote(row.name, row.mg);
+    if (row && !net) replicateNote(row.name, row.mg);
+    if (row && net && row.mg.length > 1)
+      warnings.push(
+        `${row.mg.length} readings of ${row.name} were printed (${row.mg.join(', ')} mg). The net content the report gives is used.`
+      );
     draft.components = [
       {
         name: row
@@ -400,7 +476,10 @@ export function readCoaText(text: string): MedicationCoaDraft {
           : product
             ? cleanCompoundName(product)
             : 'Compound',
-        label_mg: product ? labelMassFromName(product) : null,
+        label_mg:
+          row?.strength ??
+          (row ? labelMassFromName(row.name) : null) ??
+          (product ? labelMassFromName(product) : null),
         measured_mg: net ? number(net[1]!) : row ? measured(row.mg) : null,
         purity_pct: purity,
         measured_readings: !net && row && row.mg.length > 1 ? row.mg : [],

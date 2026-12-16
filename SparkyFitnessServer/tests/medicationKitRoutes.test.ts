@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   getCoa: vi.fn(),
   createCoa: vi.fn(),
   updateCoa: vi.fn(),
+  attachCoaDocument: vi.fn(),
   linkKitCoa: vi.fn(),
   unlinkKitCoa: vi.fn(),
   readCoaDocument: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('../models/medicationKitRepository.js', () => ({
   getCoa: mocks.getCoa,
   createCoa: mocks.createCoa,
   updateCoa: mocks.updateCoa,
+  attachCoaDocument: mocks.attachCoaDocument,
   linkKitCoa: mocks.linkKitCoa,
   unlinkKitCoa: mocks.unlinkKitCoa,
 }));
@@ -276,5 +278,32 @@ describe('medication kit routes', () => {
     expect(
       (await request(app).delete(`${path}/${kitId}/coas/${coaId}`)).status
     ).toBe(204);
+  });
+});
+
+describe('attaching a file to a saved COA', () => {
+  const attach = () => {
+    const app = express();
+    app.use(express.json());
+    app.use('/kits', router);
+    return request(app).post(`/kits/coas/${coaId}/documents`);
+  };
+
+  it('ties the owner’s file to the COA', async () => {
+    mocks.attachCoaDocument.mockResolvedValue({ id: coaId });
+    const res = await attach().send({ document_id: docId });
+    expect(res.status).toBe(200);
+    expect(mocks.attachCoaDocument).toHaveBeenCalledWith(
+      owner,
+      coaId,
+      docId,
+      owner
+    );
+  });
+
+  it('answers 404 for a COA that is not theirs and 400 without a file', async () => {
+    mocks.attachCoaDocument.mockResolvedValue(null);
+    expect((await attach().send({ document_id: docId })).status).toBe(404);
+    expect((await attach().send({})).status).toBe(400);
   });
 });

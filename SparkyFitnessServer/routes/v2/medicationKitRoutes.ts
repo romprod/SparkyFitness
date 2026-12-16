@@ -186,6 +186,32 @@ router.put('/coas/:id', demoGuard, async (req, res, next) => {
 
 /**
  * @openapi
+ * /v2/medication-kits/coas/{id}/documents:
+ *   post:
+ *     summary: Attach a stored file to a COA that is already saved
+ *     tags: [Medications]
+ */
+router.post('/coas/:id/documents', demoGuard, async (req, res, next) => {
+  try {
+    const params = idParams.safeParse(req.params);
+    if (!params.success) return void invalid(res, params.error);
+    const body = medicationCoaReadDocumentSchema.safeParse(req.body ?? {});
+    if (!body.success) return void invalid(res, body.error);
+    const coa = await kits.attachCoaDocument(
+      owner(req),
+      params.data.id,
+      body.data.document_id,
+      actor(req)
+    );
+    if (!coa) return void res.status(404).json({ error: 'COA not found' });
+    res.json({ coa });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * @openapi
  * /v2/medication-kits/coas/{id}:
  *   delete:
  *     summary: Delete a COA and its stored files; kits and vials are kept

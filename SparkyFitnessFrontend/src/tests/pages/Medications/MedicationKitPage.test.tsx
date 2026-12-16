@@ -30,6 +30,7 @@ jest.mock('@/hooks/Medications/useMedicationKits', () => ({
   useDeleteMedicationKit: () => mutation(),
   useDeleteMedicationCoa: () => mutation(),
   useLinkKitCoa: () => mutation(),
+  useAttachCoaFile: () => mutation(),
 }));
 
 const show = (path: string) =>
@@ -107,5 +108,31 @@ describe('MedicationKitLabelsPage', () => {
       screen.getByRole('checkbox', { name: 'A label for the box' })
     );
     expect(screen.getAllByTestId('qr')).toHaveLength(2);
+  });
+});
+
+describe('COA badges', () => {
+  it('does not call a COA with no results fine', () => {
+    mockKit = kit({
+      coas: [coa({ components: [], endotoxin: null })],
+      coa_count: 1,
+      coa_status: 'unchecked',
+    });
+    show(`/medications/kits/${kitId}`);
+    expect(screen.getByText('Nothing to check')).toBeInTheDocument();
+    expect(screen.getByText('COA: no figures')).toBeInTheDocument();
+    expect(screen.queryByText('Reads fine')).not.toBeInTheDocument();
+  });
+
+  it('flags a COA for another batch on the kit and on the COA', () => {
+    mockKit = kit({
+      batch_code: 'THIS-1',
+      coas: [coa({ batch_code: 'OTHER-2' })],
+      coa_count: 1,
+      coa_status: 'other_batch',
+    });
+    show(`/medications/kits/${kitId}`);
+    expect(screen.getByText('COA: other batch')).toBeInTheDocument();
+    expect(screen.getByText('Take a look')).toBeInTheDocument();
   });
 });

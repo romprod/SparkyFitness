@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  type MedicationCoa,
   medicationCoaDraftSchema,
   medicationCoaListSchema,
   medicationCoaSchema,
@@ -123,6 +124,26 @@ export const updateMedicationCoa = async (
       await apiCall(`${base}/coas/${id}`, { method: 'PUT', body, ...quiet })
     ).coa;
 
+/** Stores a file and attaches it to a saved COA. A new file that could not be attached is removed. */
+export const attachCoaFile = async (
+  id: string,
+  file: File
+): Promise<MedicationCoa> => {
+  const { document, created } = await storeCoaFile(file);
+  try {
+    return z.object({ coa: medicationCoaSchema }).parse(
+      await apiCall(`${base}/coas/${id}/documents`, {
+        method: 'POST',
+        body: { document_id: document.id },
+        ...quiet,
+      })
+    ).coa;
+  } catch (error) {
+    if (created) await discardCoaFiles([document.id]).catch(() => undefined);
+    throw error;
+  }
+};
+
 export const deleteMedicationCoa = (id: string): Promise<void> =>
   apiCall(`${base}/coas/${id}`, { method: 'DELETE', ...quiet });
 
@@ -165,9 +186,12 @@ export async function storeCoaFile(
   } catch (error) {
     if (!(error instanceof HttpApiError) || error.status !== 409) throw error;
     const { health_documents } = await listHealthDocuments();
-    const same = health_documents.find(
-      (doc) => doc.original_name === file.name && doc.size_bytes === file.size
-    );
+    // The server names the copy it found; a name and size match covers one that does not.
+    const same =
+      health_documents.find((doc) => doc.id === error.existingId) ??
+      health_documents.find(
+        (doc) => doc.original_name === file.name && doc.size_bytes === file.size
+      );
     if (same && isFree(same)) return { document: same, created: false };
     throw new Error(
       same?.medication_coa_id

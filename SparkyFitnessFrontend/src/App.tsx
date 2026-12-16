@@ -33,6 +33,7 @@ import {
 } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/hooks/useAuth';
 import { useInviteAcrossSignIn } from '@/hooks/Challenges/useInviteAcrossSignIn';
+import { useKitLinkAcrossSignIn } from '@/hooks/Medications/useKitLinkAcrossSignIn';
 import OidcCallback from '@/components/OidcCallback';
 import { FeatureRoute } from '@/components/FeatureRoute';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
@@ -146,6 +147,8 @@ const PrivateRoute = ({ children }: { children: React.ReactNode }) => {
   const { user, loading } = useAuth();
   // A signed-out invite link resumes its join after sign-in.
   useInviteAcrossSignIn(!!user, loading);
+  // A kit's QR code scanned while signed out opens that kit after sign-in.
+  useKitLinkAcrossSignIn(!!user, loading);
 
   if (loading) {
     return (

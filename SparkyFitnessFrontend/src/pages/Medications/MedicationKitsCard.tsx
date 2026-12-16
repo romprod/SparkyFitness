@@ -17,7 +17,13 @@ import {
   useMedicationKits,
 } from '@/hooks/Medications/useMedicationKits';
 import MedicationKitDialog from './MedicationKitDialog';
-import { coaStatusStyle, kitPath, vialStatusLine } from './kitLinks';
+import {
+  coaStatusLabel,
+  coaStatusStyle,
+  kitPath,
+  vialStatusLine,
+} from './kitLinks';
+import UnlinkedCoas from './UnlinkedCoas';
 
 /**
  * Kits on the Stock tab: each box of vials with its batch and whether a COA is on file. Invoice
@@ -30,11 +36,6 @@ export default function MedicationKitsCard({ meds }: { meds: Medication[] }) {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const data = query.data;
-  const coaLabel = {
-    none: t('medications.kits.coaNone', 'No COA'),
-    ok: t('medications.kits.coaOk', 'COA on file'),
-    attention: t('medications.kits.coaAttention', 'COA: check'),
-  };
 
   const setUp = async () => {
     if (!data) return;
@@ -118,6 +119,7 @@ export default function MedicationKitsCard({ meds }: { meds: Medication[] }) {
             )}
           </div>
         )}
+        {data && <UnlinkedCoas kits={data.kits} />}
         {data && data.kits.length === 0 && data.unkitted_lines.length === 0 && (
           <p className="text-sm text-muted-foreground">
             {t(
@@ -152,7 +154,7 @@ export default function MedicationKitsCard({ meds }: { meds: Medication[] }) {
                   <span
                     className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${coaStatusStyle[kit.coa_status]}`}
                   >
-                    {coaLabel[kit.coa_status]}
+                    {coaStatusLabel(kit.coa_status, t)}
                   </span>
                   <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
                 </Link>

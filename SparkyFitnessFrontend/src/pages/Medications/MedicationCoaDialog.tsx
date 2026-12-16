@@ -165,6 +165,9 @@ export default function MedicationCoaDialog({
       notes: [f.notes, text(draft.notes)].filter(Boolean).join('\n'),
     }));
     const single = draft.components.length === 1;
+    // A report of endotoxin or heavy metals alone measures no compound: no row is offered.
+    if (draft.components.length === 0 && (draft.endotoxin || draft.notes))
+      setRows([]);
     if (draft.components.length > 0)
       setRows(
         draft.components.map((c) => ({
@@ -230,7 +233,8 @@ export default function MedicationCoaDialog({
   const submit = async () => {
     setError(null);
     const components = rows
-      .filter((r) => r.name.trim() || r.measured_mg || r.purity_pct)
+      // A row with no result (the one offered to type into) is not a compound that was tested.
+      .filter((r) => r.measured_mg.trim() || r.purity_pct.trim())
       .map((r) => ({
         name: r.name,
         label_mg: toNum(r.label_mg),
@@ -536,7 +540,6 @@ export default function MedicationCoaDialog({
                       onClick={() =>
                         setRows((r) => r.filter((_, i) => i !== index))
                       }
-                      disabled={rows.length === 1}
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>

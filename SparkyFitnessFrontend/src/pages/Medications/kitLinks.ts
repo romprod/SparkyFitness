@@ -21,7 +21,29 @@ export const coaStatusStyle: Record<MedicationKitCoaStatus, string> = {
   ok: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200',
   attention:
     'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200',
+  other_batch:
+    'bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200',
+  unchecked: 'bg-muted text-muted-foreground',
 };
+
+/** What a kit's COA badge says. */
+export function coaStatusLabel(
+  status: MedicationKitSummary['coa_status'],
+  t: (key: string, fallback: string) => string
+): string {
+  switch (status) {
+    case 'none':
+      return t('medications.kits.coaNone', 'No COA');
+    case 'ok':
+      return t('medications.kits.coaOk', 'COA on file');
+    case 'attention':
+      return t('medications.kits.coaAttention', 'COA: check');
+    case 'other_batch':
+      return t('medications.kits.coaOtherBatch', 'COA: other batch');
+    case 'unchecked':
+      return t('medications.kits.coaUnchecked', 'COA: no figures');
+  }
+}
 
 /** "3 sealed · 1 in use · 6 finished", in a fixed order. */
 export function vialStatusLine(

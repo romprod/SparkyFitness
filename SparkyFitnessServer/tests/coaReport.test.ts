@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   checkCoaComponent,
   coaNeedsAttention,
+  coaVerdict,
   endotoxinFailed,
   kitCoaStatus,
 } from '@workspace/shared';
 import {
+  blendLabelMass,
   cleanCompoundName,
   labelMassFromName,
   readCoaDate,
@@ -148,13 +150,13 @@ describe('readCoaText', () => {
     expect(draft.components).toEqual([
       expect.objectContaining({
         name: 'Alpha',
-        label_mg: null,
+        label_mg: 10,
         measured_mg: 10.12,
         purity_pct: 99.12,
       }),
       expect.objectContaining({
         name: 'Beta',
-        label_mg: null,
+        label_mg: 3,
         measured_mg: 2.88,
         purity_pct: 99.12,
       }),
@@ -329,5 +331,86 @@ describe('numberVials', () => {
       { pen_id: 'b', position: 2 },
       { pen_id: 'c', position: 3 },
     ]);
+  });
+});
+
+describe('rows that are not plain results', () => {
+  it('reads a strength printed before the result as the label amount', () => {
+    const draft = readCoaText('Product: Alpha\nAlpha 10mg 10.12 mg');
+    expect(draft.components).toEqual([
+      expect.objectContaining({
+        name: 'Alpha',
+        label_mg: 10,
+        measured_mg: 10.12,
+        measured_readings: [],
+      }),
+    ]);
+    expect(draft.warnings.join(' ')).not.toMatch(/vials of/);
+  });
+
+  it('still reads replicate vials printed to the same precision', () => {
+    const draft = readCoaText('Alpha 5.40 mg 5.46 mg 5.43 mg');
+    expect(draft.components[0]!.measured_readings).toEqual([5.4, 5.46, 5.43]);
+  });
+
+  it('keeps a heavy metal in mg/kg out of the compounds', () => {
+    const draft = readCoaText(
+      'Alpha 10.12 mg\nPurity: 99.5%\nLead: 0.01 mg/kg\nResidue 0.5 mg/L'
+    );
+    expect(draft.components.map((c) => c.name)).toEqual(['Alpha']);
+    expect(draft.notes).toContain('Lead 0.01 mg/kg');
+  });
+
+  it("takes each blend part's label amount from the sample name", () => {
+    const draft = readCoaText(
+      'Product: Alpha 10mg / Beta 5mg\nAlpha 10.2 mg\nBeta 5.1 mg'
+    );
+    expect(draft.components.map((c) => [c.name, c.label_mg])).toEqual([
+      ['Alpha', 10],
+      ['Beta', 5],
+    ]);
+  });
+
+  it('matches amounts listed after the names in the same order', () => {
+    expect(blendLabelMass('Alpha/Beta 10mg/5mg', 'Beta')).toBe(5);
+    expect(blendLabelMass('Alpha + Beta 10 + 5 mg', 'Alpha')).toBe(10);
+    expect(blendLabelMass('Alpha/Beta 15mg', 'Beta')).toBeNull();
+  });
+
+  it('does not promise readings it does not show when a net content is printed', () => {
+    const draft = readCoaText('Net content: 10.1 mg\nAlpha 10.0 mg; 10.2 mg');
+    expect(draft.components[0]!.measured_mg).toBe(10.1);
+    expect(draft.warnings.join(' ')).toMatch(
+      /The net content the report gives is used/
+    );
+    expect(draft.warnings.join(' ')).not.toMatch(/each reading is shown/);
+  });
+});
+
+describe('how a COA and its kit read', () => {
+  const none = { endotoxin: null, components: [], batch_code: 'A1' };
+  const fine = {
+    endotoxin: null,
+    batch_code: 'A1',
+    components: [{ label_mg: 10, measured_mg: 10.2, purity_pct: 99.5 }],
+  };
+
+  it('does not call a COA with nothing to check fine', () => {
+    expect(coaVerdict(none)).toBe('unchecked');
+    expect(coaVerdict({ ...none, endotoxin: '1.186 EU/Vial' })).toBe(
+      'unchecked'
+    );
+    expect(coaVerdict({ ...none, endotoxin: 'Pass' })).toBe('ok');
+    expect(kitCoaStatus([none], 'A1')).toBe('unchecked');
+    expect(kitCoaStatus([none, fine], 'A1')).toBe('ok');
+  });
+
+  it('flags a kit whose COA is for another batch', () => {
+    expect(kitCoaStatus([fine], 'B2')).toBe('other_batch');
+    expect(kitCoaStatus([fine], ' a1 ')).toBe('ok');
+    expect(kitCoaStatus([fine], null)).toBe('ok');
+    expect(kitCoaStatus([{ ...fine, endotoxin: 'Fail' }], 'B2')).toBe(
+      'attention'
+    );
   });
 });

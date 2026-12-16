@@ -116,6 +116,7 @@ describe('a new report', () => {
       body_comp_scan_id: null,
       metabolic_test_id: null,
       ecg_recording_id: recId,
+      medication_coa_id: null,
     });
     expect(mocks.update).not.toHaveBeenCalled();
   }, 30_000);

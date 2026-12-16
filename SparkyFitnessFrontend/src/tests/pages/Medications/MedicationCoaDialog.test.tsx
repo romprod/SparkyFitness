@@ -228,3 +228,32 @@ describe('MedicationCoaDialog', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   });
 });
+describe('a report with no compound measured', () => {
+  it('offers no compound row for an endotoxin-only report and saves none', async () => {
+    mockReadFile.mockResolvedValue({
+      document: { id: docId, mime: 'image/png' },
+      draft: draft({ components: [], notes: null, endotoxin: '1.186 EU/Vial' }),
+    });
+    const onClose = jest.fn();
+    render(<MedicationCoaDialog kit={kit()} onClose={onClose} />);
+    upload();
+    expect(
+      await screen.findByDisplayValue('1.186 EU/Vial')
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText('Compound')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mockSave.mock.calls[0][0].body.components).toEqual([]);
+  });
+
+  it('does not save the untouched starting row of a typed-in COA', async () => {
+    const onClose = jest.fn();
+    render(<MedicationCoaDialog kit={kit()} onClose={onClose} />);
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Type it in without a file' })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mockSave.mock.calls[0][0].body.components).toEqual([]);
+  });
+});

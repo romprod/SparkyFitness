@@ -122,7 +122,8 @@ DROP TRIGGER IF EXISTS medication_coa_scope ON public.medication_coas;
 CREATE TRIGGER medication_coa_scope BEFORE INSERT OR UPDATE ON public.medication_coas
   FOR EACH ROW EXECUTE FUNCTION public.check_medication_kit_coa_scope();
 
--- Stored originals may now be a COA, tied to at most one COA record and kept if it is deleted.
+-- Stored originals may now be a COA, tied to at most one COA record. Deleting a COA deletes its
+-- originals (medicationKitRepository.deleteCoa); SET NULL only covers a row removed another way.
 ALTER TABLE public.health_documents DROP CONSTRAINT IF EXISTS health_documents_kind_check;
 ALTER TABLE public.health_documents ADD CONSTRAINT health_documents_kind_check
   CHECK (kind IN ('prescription', 'lab_report', 'dexa_report', 'rmr_report', 'ecg_report', 'coa', 'other'));

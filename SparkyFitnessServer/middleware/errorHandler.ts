@@ -21,6 +21,7 @@ interface ErrorFields {
   status?: unknown;
   statusCode?: unknown;
   in_use?: unknown;
+  existing_id?: unknown;
 }
 
 const errorHandler = (
@@ -115,6 +116,8 @@ const errorHandler = (
     code,
     // What is still linked to a medicine that was refused deletion.
     in_use: statusCode === 409 ? error.in_use : undefined,
+    // The stored document a refused upload is a copy of.
+    existing_id: statusCode === 409 ? error.existing_id : undefined,
     details: process.env.NODE_ENV === 'development' ? error.stack : undefined, // Only send stack in development
   });
 };

@@ -27,12 +27,20 @@ export class HttpApiError extends Error {
   // never succeed on retry from a transient server error that might.
   readonly status: number;
   readonly code?: string;
+  /** On a 409 for an upload: the id of the stored document it is a copy of. */
+  readonly existingId?: string;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    existingId?: string
+  ) {
     super(message);
     this.name = 'HttpApiError';
     this.status = status;
     this.code = code;
+    this.existingId = existingId;
   }
 }
 
@@ -340,7 +348,14 @@ export async function apiCall<T = any>(
           localStorage.removeItem('token');
           // window.location.reload(); // Removed aggressive reload, causing loops
         }
-        throw new HttpApiError(errorMessage, response.status, errorCode);
+        throw new HttpApiError(
+          errorMessage,
+          response.status,
+          errorCode,
+          typeof errorData.existing_id === 'string'
+            ? errorData.existing_id
+            : undefined
+        );
       }
     }
 

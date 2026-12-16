@@ -75,10 +75,43 @@ export function coaNeedsAttention(coa: CoaFigures): boolean {
   });
 }
 
-/** A kit's COA state: none on file, all reading fine, or at least one to look at. */
+/**
+ * How one COA reads: something to look at, at least one result that was checked and is fine, or
+ * nothing Sparky can check (no figures against a label, no purity, no endotoxin pass or fail).
+ */
+export function coaVerdict(coa: CoaFigures): 'ok' | 'attention' | 'unchecked' {
+  if (coaNeedsAttention(coa)) return 'attention';
+  const checked =
+    /\bpass(ed|es)?\b/i.test(coa.endotoxin ?? '') ||
+    coa.components.some((c) => {
+      const check = checkCoaComponent(c);
+      return check.content === 'ok' || check.purity === 'ok';
+    });
+  return checked ? 'ok' : 'unchecked';
+}
+
+/** True when a COA names a lot and the kit names a batch, and they are not the same. */
+export function coaForOtherBatch(
+  coaBatch: string | null | undefined,
+  kitBatch: string | null | undefined
+): boolean {
+  const coa = coaBatch?.trim().toLowerCase();
+  const kit = kitBatch?.trim().toLowerCase();
+  return !!coa && !!kit && coa !== kit;
+}
+
+/**
+ * A kit's COA state, worst first: a result to look at, a report for another batch, a result that
+ * reads fine, or only reports with nothing to check.
+ */
 export function kitCoaStatus(
-  coas: readonly CoaFigures[]
-): 'none' | 'ok' | 'attention' {
+  coas: readonly (CoaFigures & { batch_code?: string | null })[],
+  kitBatch: string | null = null
+): 'none' | 'ok' | 'attention' | 'other_batch' | 'unchecked' {
   if (coas.length === 0) return 'none';
-  return coas.some(coaNeedsAttention) ? 'attention' : 'ok';
+  const verdicts = coas.map(coaVerdict);
+  if (verdicts.includes('attention')) return 'attention';
+  if (coas.some((coa) => coaForOtherBatch(coa.batch_code, kitBatch)))
+    return 'other_batch';
+  return verdicts.includes('ok') ? 'ok' : 'unchecked';
 }

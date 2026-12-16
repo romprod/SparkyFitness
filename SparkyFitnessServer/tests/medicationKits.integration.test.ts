@@ -250,6 +250,18 @@ describe.runIf(process.env.MEDICATION_KITS_INTEGRATION === '1')(
       expect((await kits.getKit(owner, kitId, owner))!.coa_status).toBe('ok');
     });
 
+    it('attaches only the owner’s own free file to a saved COA', async () => {
+      await expect(
+        kits.attachCoaDocument(owner, coaId, foreignDocumentId, owner)
+      ).rejects.toMatchObject({ statusCode: 409 });
+      await expect(
+        kits.attachCoaDocument(owner, coaId, documentId, owner)
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(
+        await kits.attachCoaDocument(other, coaId, foreignDocumentId, other)
+      ).toBeNull();
+    });
+
     it('shows another person nothing and refuses their files', async () => {
       expect(await kits.getKit(other, kitId, other)).toBeNull();
       expect((await kits.listKits(other, other)).kits).toEqual([]);

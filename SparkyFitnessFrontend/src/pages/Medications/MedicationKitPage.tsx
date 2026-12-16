@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Link,
   useNavigate,
@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FileText,
   Link2,
+  Paperclip,
   Pencil,
   Plus,
   Printer,
@@ -19,7 +20,8 @@ import {
   Unlink,
 } from 'lucide-react';
 import {
-  coaNeedsAttention,
+  coaForOtherBatch,
+  coaVerdict,
   type MedicationCoa,
   type MedicationKitDetail,
 } from '@workspace/shared';
@@ -36,6 +38,7 @@ import {
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useOpenHealthDocumentMutation } from '@/hooks/Labs/useHealthDocuments';
 import {
+  useAttachCoaFile,
   useDeleteMedicationCoa,
   useDeleteMedicationKit,
   useLinkKitCoa,
@@ -47,7 +50,12 @@ import { cn } from '@/lib/utils';
 import MedicationCoaDialog from './MedicationCoaDialog';
 import MedicationKitDialog from './MedicationKitDialog';
 import { CoaChecksNote, CoaFigures } from './MedicationCoaChecks';
-import { coaStatusStyle, kitUrl, vialStatusLine } from './kitLinks';
+import {
+  coaStatusLabel,
+  coaStatusStyle,
+  kitUrl,
+  vialStatusLine,
+} from './kitLinks';
 import { QRCode } from './kitQr';
 
 const stockPath = '/medications?tab=stock';
@@ -200,11 +208,7 @@ function KitView({ kit, back }: { kit: MedicationKitDetail; back: ReactNode }) {
             coaStatusStyle[kit.coa_status]
           )}
         >
-          {kit.coa_status === 'none'
-            ? t('medications.kits.noCoa', 'No COA')
-            : kit.coa_status === 'ok'
-              ? t('medications.kits.coaOk', 'COA on file')
-              : t('medications.kits.coaCheck', 'COA: check')}
+          {coaStatusLabel(kit.coa_status, t)}
         </span>
       </div>
 
@@ -402,6 +406,9 @@ function KitCoas({ kit }: { kit: MedicationKitDetail }) {
   const removeCoa = useDeleteMedicationCoa();
   const openDocument = useOpenHealthDocumentMutation();
   const link = useLinkKitCoa();
+  const attach = useAttachCoaFile();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const attachTo = useRef<string | null>(null);
   const all = useMedicationCoas(kit.medication_id);
   const linkable = useMemo(
     () => (all.data ?? []).filter((c) => !c.kit_ids.includes(kit.id)),
@@ -433,6 +440,24 @@ function KitCoas({ kit }: { kit: MedicationKitDetail }) {
         </Button>
       </div>
 
+      <input
+        ref={fileRef}
+        type="file"
+        accept="application/pdf,image/jpeg,image/png,image/webp,image/gif"
+        className="hidden"
+        data-testid="coa-attach-input"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          const id = attachTo.current;
+          if (file && id)
+            void run(
+              () => attach.mutateAsync({ id, file }),
+              t('medications.coa.attachFailed', 'Could not attach that file.')
+            );
+        }}
+      />
+
       {kit.coas.length === 0 && (
         <p className="text-sm text-muted-foreground">
           {t(
@@ -443,7 +468,9 @@ function KitCoas({ kit }: { kit: MedicationKitDetail }) {
       )}
 
       {kit.coas.map((coa) => {
-        const look = coaNeedsAttention(coa);
+        const otherBatch = coaForOtherBatch(coa.batch_code, kit.batch_code);
+        const verdict = coaVerdict(coa);
+        const look = verdict === 'attention' || otherBatch;
         const dates = [
           coa.tested_date &&
             t('medications.coa.receivedOn', 'received {{date}}', {
@@ -479,18 +506,15 @@ function KitCoas({ kit }: { kit: MedicationKitDetail }) {
                     .filter(Boolean)
                     .join(' · ')}
                 </p>
-                {coa.batch_code &&
-                  kit.batch_code &&
-                  coa.batch_code.trim().toLowerCase() !==
-                    kit.batch_code.trim().toLowerCase() && (
-                    <p className="text-xs text-amber-700 dark:text-amber-300">
-                      {t(
-                        'medications.coa.otherBatch',
-                        'This report is for lot {{lot}}, not this kit’s batch.',
-                        { lot: coa.batch_code }
-                      )}
-                    </p>
-                  )}
+                {otherBatch && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">
+                    {t(
+                      'medications.coa.otherBatch',
+                      'This report is for lot {{lot}}, not this kit’s batch.',
+                      { lot: coa.batch_code }
+                    )}
+                  </p>
+                )}
                 {otherKits > 0 && (
                   <p className="text-xs text-muted-foreground">
                     {t('medications.coa.sharedWith', {
@@ -504,12 +528,14 @@ function KitCoas({ kit }: { kit: MedicationKitDetail }) {
               <span
                 className={cn(
                   'rounded-full px-2 py-0.5 text-xs font-medium',
-                  coaStatusStyle[look ? 'attention' : 'ok']
+                  coaStatusStyle[look ? 'attention' : verdict]
                 )}
               >
                 {look
                   ? t('medications.coa.lookAt', 'Take a look')
-                  : t('medications.coa.readsFine', 'Reads fine')}
+                  : verdict === 'ok'
+                    ? t('medications.coa.readsFine', 'Reads fine')
+                    : t('medications.coa.nothingChecked', 'Nothing to check')}
               </span>
             </div>
             <CoaFigures coa={coa} />
@@ -536,6 +562,20 @@ function KitCoas({ kit }: { kit: MedicationKitDetail }) {
                   {t('medications.coa.openFile', 'Open report')}
                 </Button>
               ))}
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={attach.isPending}
+                onClick={() => {
+                  attachTo.current = coa.id;
+                  fileRef.current?.click();
+                }}
+              >
+                <Paperclip className="mr-1 h-4 w-4" />
+                {coa.documents.length === 0
+                  ? t('medications.coa.attach', 'Attach the report')
+                  : t('medications.coa.attachAnother', 'Attach another file')}
+              </Button>
               {coa.verify_url && (
                 <Button asChild size="sm" variant="outline">
                   <a

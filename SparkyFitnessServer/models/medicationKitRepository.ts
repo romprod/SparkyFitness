@@ -317,6 +317,41 @@ export async function updateCoa(
   );
 }
 
+/** Ties an already stored file to a saved COA as another original. Null when the COA is not the owner's. */
+export async function attachCoaDocument(
+  owner: string,
+  id: string,
+  documentId: string,
+  actor?: string
+): Promise<MedicationCoa | null> {
+  return withClient(
+    owner,
+    actor,
+    async (client) => {
+      const found = await client.query(
+        'SELECT 1 FROM medication_coas WHERE id = $1 AND user_id = $2',
+        [id, owner]
+      );
+      if (!found.rowCount) return null;
+      const tied = await client.query(
+        `UPDATE health_documents SET kind = 'coa', medication_coa_id = $3
+          WHERE id = $1 AND user_id = $2 AND body_comp_scan_id IS NULL
+            AND metabolic_test_id IS NULL AND ecg_recording_id IS NULL
+            AND medication_coa_id IS NULL`,
+        [documentId, owner, id]
+      );
+      if (!tied.rowCount)
+        throw fail(
+          'That file was not found, or it already belongs to another record.',
+          409
+        );
+      const [coa] = await loadCoas(client, owner, [id]);
+      return coa ?? null;
+    },
+    true
+  );
+}
+
 /**
  * Deletes a COA, its figures, its kit links and its stored originals' rows. Answers the files'
  * paths for the caller to remove once this has committed, or null when there was no such COA.
@@ -460,7 +495,7 @@ async function loadKitSummaries(
       vial_count: Object.values(statusCounts).reduce((a, b) => a + b, 0),
       status_counts: statusCounts,
       coa_count: kitCoas.length,
-      coa_status: kitCoaStatus(kitCoas),
+      coa_status: kitCoaStatus(kitCoas, str(r['batch_code'])),
       created_at: iso(r['created_at']),
     };
   });

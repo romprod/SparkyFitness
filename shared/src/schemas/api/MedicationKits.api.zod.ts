@@ -233,7 +233,13 @@ export const medicationKitPurchaseSchema = z.object({
   description: z.string(),
 });
 
-export const MEDICATION_KIT_COA_STATUSES = ['none', 'ok', 'attention'] as const;
+export const MEDICATION_KIT_COA_STATUSES = [
+  'none',
+  'ok',
+  'attention',
+  'other_batch',
+  'unchecked',
+] as const;
 export type MedicationKitCoaStatus =
   (typeof MEDICATION_KIT_COA_STATUSES)[number];
 

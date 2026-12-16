@@ -7,7 +7,7 @@ import {
   type ProviderConfig,
 } from '../ai/providerDispatch.js';
 import { resolveAiNetworkPolicy } from '../utils/outboundUrlPolicy.js';
-import { readCoaDate } from './coaReport.js';
+import { blendLabelMass, readCoaDate } from './coaReport.js';
 
 /**
  * Reads a certificate of analysis from a picture: a photo, a screenshot, or the report image
@@ -119,7 +119,9 @@ export function normalizeCoaImage(raw: unknown): MedicationCoaDraft {
       return [
         {
           name,
-          label_mg: amount(c.label_mg, 100000) || null,
+          label_mg:
+            amount(c.label_mg, 100000) ||
+            blendLabelMass(text(source.product_name, 200), name),
           measured_mg: measured.length > 0 ? mean(measured) : null,
           purity_pct: purity.length > 0 ? mean(purity) : null,
           measured_readings: measured.length > 1 ? measured : [],
