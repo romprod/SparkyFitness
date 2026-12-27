@@ -342,6 +342,9 @@ if (shouldInstallMcpOAuthPlugins && !mcpOAuthAvailability.available) {
 const mcpOAuthPlugins = installMcpOAuthPlugins
   ? (() => {
       const mcpResourceUrl = getMcpResourceUrl();
+      // Better Auth stores the intersection with the resource's allowed scopes
+      // on refresh tokens. Dropping offline_access there stops token rotation.
+      const mcpScopes = [MCP_OAUTH_SCOPE, 'offline_access'];
       return [
         jwt({ schema: jwtSchema, disableSettingJwtHeader: true }),
         mcp({
@@ -352,11 +355,11 @@ const mcpOAuthPlugins = installMcpOAuthPlugins
             {
               identifier: mcpResourceUrl,
               name: 'SparkyFitness MCP',
-              allowedScopes: [MCP_OAUTH_SCOPE],
+              allowedScopes: mcpScopes,
             },
           ],
-          scopes: [MCP_OAUTH_SCOPE, 'offline_access'],
-          clientRegistrationDefaultScopes: [MCP_OAUTH_SCOPE, 'offline_access'],
+          scopes: mcpScopes,
+          clientRegistrationDefaultScopes: mcpScopes,
           allowDynamicClientRegistration: true,
           allowUnauthenticatedClientRegistration: true,
           clientRegistrationDefaultApplicationType: 'infer',

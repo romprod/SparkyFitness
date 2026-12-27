@@ -109,6 +109,7 @@ describe('Better Auth schema check', () => {
       expect(resource.rows).toHaveLength(1);
       expect(JSON.parse(resource.rows[0].allowed_scopes) as unknown).toEqual([
         'sparky:mcp',
+        'offline_access',
       ]);
     } finally {
       client.release();
