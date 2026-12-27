@@ -615,7 +615,12 @@ describe.runIf(process.env.MEDICATION_COURSE_LIFECYCLE_INTEGRATION === '1')(
         }
       );
       const due = await getMedicationCourseDue(owner, past, now);
-      expect(due.fulfilled_slots).toEqual([
+      // Earlier tests in this file fulfil slots of their own on this day.
+      expect(
+        due.fulfilled_slots.filter(
+          (s) => s.course_rule_id === selected.course_rule_id
+        )
+      ).toEqual([
         {
           course_revision_id: selected.course_revision_id,
           course_rule_id: selected.course_rule_id,
@@ -638,7 +643,11 @@ describe.runIf(process.env.MEDICATION_COURSE_LIFECYCLE_INTEGRATION === '1')(
         })
       ).toEqual([]);
       expect(
-        (await getMedicationCourseDue(owner, '2026-11-06', now)).fulfilled_slots
+        (
+          await getMedicationCourseDue(owner, '2026-11-06', now)
+        ).fulfilled_slots.filter(
+          (s) => s.course_rule_id === selected.course_rule_id
+        )
       ).toEqual([]);
       await setMedicationCourseStatus(
         owner,

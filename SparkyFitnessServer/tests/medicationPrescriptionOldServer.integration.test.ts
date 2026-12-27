@@ -70,9 +70,9 @@ describe.runIf(
           medicationId,
           { prescription_id: prescriptionId }
         );
-        await c.query('ROLLBACK');
         return bound;
       } finally {
+        await c.query('ROLLBACK');
         c.release();
       }
     });
