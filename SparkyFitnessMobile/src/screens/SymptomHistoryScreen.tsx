@@ -4,6 +4,7 @@ import {
   scaleMax,
   symptomEntryDays,
 } from '@workspace/shared';
+import WaitingMark from '../components/WaitingMark';
 import { useState, useMemo } from 'react';
 import {
   View,
@@ -25,7 +26,8 @@ import {
 } from '../hooks/useSymptoms';
 import { usePreferences } from '../hooks/usePreferences';
 import SymptomCalendar from '../components/symptoms/SymptomCalendar';
-import { addDays, getDeviceTimezone, getTodayDate } from '../utils/dateUtils';
+import { useDeviceTimezone, useToday } from '../hooks/useDeviceClock';
+import { addDays } from '../utils/dateUtils';
 import { monthGrid } from '../utils/symptomReport';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../types/navigation';
@@ -34,7 +36,8 @@ type Props = NativeStackScreenProps<RootStackParamList, 'SymptomHistory'>;
 
 export default function SymptomHistoryScreen({ navigation }: Props) {
   const { t } = useTranslation();
-  const today = getTodayDate();
+  const today = useToday();
+  const deviceTimezone = useDeviceTimezone();
   const thirtyDaysAgo = addDays(today, -29);
   // Episode days are read in the profile timezone, the one the server files a
   // symptom's day in. Until one is saved (the app saves the device's at
@@ -43,7 +46,7 @@ export default function SymptomHistoryScreen({ navigation }: Props) {
   const timezone =
     preferences?.timezone && isValidTimeZone(preferences.timezone)
       ? preferences.timezone
-      : getDeviceTimezone();
+      : deviceTimezone;
   // The clock is kept in state and read again on each tap of a day: the React
   // Compiler caches what render works out, so a today read there would stay on
   // the old day after midnight.
@@ -471,6 +474,7 @@ export default function SymptomHistoryScreen({ navigation }: Props) {
                     {item.symptom_name_snapshot ||
                       t('symptoms.symptom', { defaultValue: 'Symptom' })}
                   </Text>
+                  <WaitingMark entry={item} />
                   <Text className="text-xs text-text-muted">
                     {item.entry_date}
                     {item.started_at &&
@@ -489,6 +493,16 @@ export default function SymptomHistoryScreen({ navigation }: Props) {
 
               {/* Tags summary */}
               <View className="flex-row flex-wrap gap-1 pt-1">
+                {item.bristol_type != null && (
+                  <View className="bg-raised px-2 py-0.5 rounded-md">
+                    <Text className="text-[11px] text-text-muted">
+                      {t('symptoms.bristol.label', {
+                        defaultValue: 'Bristol T{{n}}',
+                        n: item.bristol_type,
+                      })}
+                    </Text>
+                  </View>
+                )}
                 {item.body_locations?.map((loc) => (
                   <View key={loc} className="bg-raised px-2 py-0.5 rounded-md">
                     <Text className="text-[11px] text-text-muted">{loc}</Text>
@@ -533,7 +547,7 @@ export default function SymptomHistoryScreen({ navigation }: Props) {
       {/* FAB to log symptom */}
       <TouchableOpacity
         onPress={() => navigation.navigate('SymptomLog')}
-        className="absolute bottom-6 right-6 bg-accent-primary w-14 h-14 rounded-full items-center justify-center shadow-lg border border-white/20"
+        className="absolute bottom-6 right-6 bg-accent-fill w-14 h-14 rounded-full items-center justify-center shadow-lg border border-white/20"
       >
         <Icon name="add" size={24} color="#ffffff" />
       </TouchableOpacity>

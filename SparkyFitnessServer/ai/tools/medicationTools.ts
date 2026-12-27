@@ -1,14 +1,19 @@
 import { tool } from 'ai';
-import { todayInZone } from '@workspace/shared';
+import { instantForDay, todayInZone } from '@workspace/shared';
 import { log } from '../../config/logging.js';
 import medicationRepository from '../../models/medicationRepository.js';
 import * as packRepository from '../../models/medicationPackRepository.js';
 import medicationEntryRepository from '../../models/medicationEntryRepository.js';
 import { MedicationEntryReferenceError } from '../../utils/medicationEntryErrors.js';
 import injectionRepository from '../../models/injectionRepository.js';
-import { ERRORS, formatZodError, toolError } from './errors.js';
+import CustomNutrientService from '../../services/customNutrientService.js';
+import { actorUserIdFor } from '../../db/poolManager.js';
+import { stripNutritionWritesWithoutDiaryAccess } from '../../utils/supplementNutritionAccess.js';
+import { ERRORS, toolError } from './errors.js';
 import { dayString, formatConfirmation, formatList } from './formatting.js';
 import { normalizeActionArgs } from './dates.js';
+import { formatActionZodError, settleDate } from './crossActionKeys.js';
+import type { MedicationNutrients } from '../../schemas/medicationSchemas.js';
 import {
   manageMedicationsSchema,
   manageMedicationsInput,
@@ -26,6 +31,7 @@ interface ScheduleSummary {
 }
 
 interface MedicationRow {
+  nutrients?: Record<string, unknown> | null;
   id: string;
   display_name: string | null;
   name: string;
@@ -39,9 +45,12 @@ interface MedicationDetailRow extends MedicationRow {
   dose_amount: number | null;
   dose_unit: string | null;
   is_glp1: boolean;
+  is_supplement?: boolean | null;
+  nutrients?: Record<string, unknown> | null;
   reason_text: string | null;
   notes: string | null;
   schedules: {
+    id: string;
     time_of_day: string | null;
     active: boolean | null;
     dose_amount: number | null;
@@ -121,6 +130,7 @@ interface PreProcessedArgs {
   reason_text?: string | null;
   is_glp1?: boolean;
   is_supplement?: boolean;
+  nutrients?: MedicationNutrients;
   is_active?: boolean;
   schedule_id?: string;
   schedule_type_id?: string;
@@ -176,6 +186,57 @@ function packOptional(args: {
   };
 }
 
+// Units of the built-in food nutrient columns; the rest are grams.
+const BUILTIN_NUTRIENT_UNITS: Record<string, string> = {
+  calories: 'kcal',
+  cholesterol: 'mg',
+  sodium: 'mg',
+  potassium: 'mg',
+  vitamin_a: 'µg',
+  vitamin_c: 'mg',
+  calcium: 'mg',
+  iron: 'mg',
+  caffeine_mg: 'mg',
+  water_ml: 'mL',
+};
+
+/** A schedule dose in the medication's own unit; no unit when it has none. */
+function scheduleDose(
+  amount: number | string,
+  med: { dose_unit?: string | null; strength_unit?: string | null }
+): string {
+  const unit = med.dose_unit || med.strength_unit;
+  return unit ? `${amount} ${unit}` : String(amount);
+}
+
+/** The unit each of the person's custom nutrients was defined with. */
+async function customNutrientUnits(
+  userId: string
+): Promise<Map<string, string>> {
+  const rows: { name: string; unit: string }[] =
+    await CustomNutrientService.getCustomNutrients(userId);
+  return new Map(rows.map((row) => [row.name, row.unit]));
+}
+
+function describeNutrients(
+  nutrients: Record<string, unknown> | null | undefined,
+  customUnits: Map<string, string>
+): string {
+  if (!nutrients) return '';
+  const parts: string[] = [];
+  for (const [key, value] of Object.entries(nutrients)) {
+    if (key === 'custom_nutrients' && value && typeof value === 'object') {
+      for (const [name, amount] of Object.entries(value)) {
+        const unit = customUnits.get(name);
+        parts.push(`${name} ${String(amount)}${unit ? ` ${unit}` : ''}`);
+      }
+    } else if (typeof value === 'number') {
+      parts.push(`${key} ${value} ${BUILTIN_NUTRIENT_UNITS[key] ?? 'g'}`);
+    }
+  }
+  return parts.join(', ');
+}
+
 async function resolveMedicationId(
   userId: string,
   nameOrId: string | undefined
@@ -203,13 +264,13 @@ export function buildMedicationTools(userId: string, tz: string) {
 Actions:
 - list_medications(glp1_only?, active_only?)
 - get_medication(medication_id)
-- create_medication(name, strength_value?, strength_unit?, dose_amount?, dose_unit?, type_id?, reason_text?, is_glp1?, is_supplement?, is_active?, notes?)
-- update_medication(medication_id, name?, strength_value?, strength_unit?, dose_amount?, dose_unit?, type_id?, reason_text?, is_glp1?, is_supplement?, is_active?, notes?)
+- create_medication(name, strength_value?, strength_unit?, dose_amount?, dose_unit?, type_id?, reason_text?, is_glp1?, is_supplement?, nutrients?, is_active?, notes?)
+- update_medication(medication_id, name?, strength_value?, strength_unit?, dose_amount?, dose_unit?, type_id?, reason_text?, is_glp1?, is_supplement?, nutrients?, is_active?, notes?)
 - delete_medication(medication_id)
 - list_schedules(medication_id)
 - add_schedule(medication_id, schedule_type_id?, time_of_day?, dose_amount?, days_of_week?, interval_days?, with_meal?, prn_reason?, start_date?)
 - delete_schedule(schedule_id)
-- log(medication_id?|medication_name?, status?, taken_at?, entry_date?, dosage?, dosage_unit?, notes?, pack_id?, deduct_pack?) — a taken dose is deducted from the matching tablet/capsule pack automatically
+- log(medication_id?|medication_name?, schedule_id?, status?, taken_at?, entry_date?, dosage?, dosage_unit?, notes?, pack_id?, deduct_pack?) — pass schedule_id for a medication taken several times a day; without it the dose counts for the slot nearest taken_at. A taken dose is deducted from the matching tablet/capsule pack automatically
 - list_packs(medication_id?|medication_name?, include_closed?) — tablet, capsule, softgel and scoop packs with units left, doses left, run-out and low flag
 - add_pack(medication_id?|medication_name?, unit_label, units_total, pack_status?, units_used?, expiry_date?, label?, lot_number?, storage_location?, reorder_threshold_units?, notes?)
 - update_pack(pack_id, unit_label?, units_total?, units_used?, pack_status?, expiry_date?, label?, lot_number?, storage_location?, reorder_threshold_units?, notes?)
@@ -226,7 +287,17 @@ Actions:
           tz,
           VALID_ACTIONS,
           (args: Record<string, unknown>) => {
-            if (args.schedule_id) return 'delete_schedule';
+            if (args.schedule_id) {
+              // A slot named with dose details is a log for that slot; a bare
+              // schedule id stays a delete_schedule, as before logs took one.
+              const isDoseLog =
+                args.status !== undefined ||
+                args.taken_at !== undefined ||
+                args.medication_id !== undefined ||
+                args.medication_name !== undefined ||
+                args.dosage !== undefined;
+              return isDoseLog ? 'log' : 'delete_schedule';
+            }
             if (
               args.schedule_type_id ||
               args.time_of_day ||
@@ -248,12 +319,14 @@ Actions:
               args.reason_text !== undefined ||
               args.is_glp1 !== undefined ||
               args.is_supplement !== undefined ||
+              args.nutrients !== undefined ||
               args.is_active !== undefined;
             if (args.entry_id) {
               if (
                 args.status !== undefined ||
                 args.taken_at !== undefined ||
                 args.entry_date !== undefined ||
+                args.date !== undefined ||
                 args.notes !== undefined
               ) {
                 return 'update_entry';
@@ -285,10 +358,7 @@ Actions:
           }
         ) as PreProcessedArgs;
 
-        if (normalized.date && !normalized.entry_date) {
-          normalized.entry_date = normalized.date;
-        }
-        delete normalized.date;
+        settleDate(normalized, manageMedicationsSchema);
 
         if (
           normalized.dosage !== undefined &&
@@ -318,7 +388,13 @@ Actions:
         }
 
         const parsed = manageMedicationsSchema.safeParse(normalized);
-        if (!parsed.success) return formatZodError(parsed.error);
+        if (!parsed.success)
+          return formatActionZodError(
+            parsed.error,
+            manageMedicationsSchema,
+            normalized.action,
+            tz
+          );
         const args: ManageMedicationsInput = parsed.data;
         try {
           switch (args.action) {
@@ -328,6 +404,9 @@ Actions:
                   glp1Only: args.glp1_only,
                   activeOnly: args.active_only,
                 });
+              const units = meds.some((m) => m.nutrients)
+                ? await customNutrientUnits(userId)
+                : new Map<string, string>();
               return formatList(meds, 'Medications', (m) => {
                 let text = `**${m.display_name || m.name}**`;
                 if (m.strength_value && m.strength_unit) {
@@ -335,6 +414,8 @@ Actions:
                 }
                 if (!m.is_active) text += ' (inactive)';
                 text += `\n  ID: ${m.id}`;
+                const facts = describeNutrients(m.nutrients, units);
+                if (facts) text += `\n  Nutrients per serving: ${facts}`;
                 const schedules = m.schedules || [];
                 if (schedules.length > 0) {
                   const times = schedules
@@ -362,6 +443,14 @@ Actions:
               }
               text += `\nActive: ${med.is_active ? 'Yes' : 'No'}`;
               if (med.is_glp1) text += '\nType: GLP-1';
+              if (med.is_supplement) {
+                text += '\nType: Supplement';
+                const facts = describeNutrients(
+                  med.nutrients,
+                  med.nutrients ? await customNutrientUnits(userId) : new Map()
+                );
+                if (facts) text += `\nNutrients per serving: ${facts}`;
+              }
               if (med.reason_text) text += `\nReason: ${med.reason_text}`;
               if (med.notes) text += `\nNotes: ${med.notes}`;
               text += `\nID: ${med.id}`;
@@ -371,19 +460,32 @@ Actions:
                 for (const s of schedules) {
                   text += `\n- ${s.time_of_day || 'Any time'}`;
                   if (!s.active) text += ' (inactive)';
-                  if (s.dose_amount) text += ` | ${s.dose_amount} mg`;
+                  if (s.dose_amount)
+                    text += ` | ${scheduleDose(s.dose_amount, med)}`;
                   if (s.prn_reason) text += ` | PRN: ${s.prn_reason}`;
+                  text += ` | ID: ${s.id}`;
                 }
               }
               return text;
             }
             case 'log': {
               if (!args.entry_date) args.entry_date = todayInZone(tz);
-              if (!args.taken_at) args.taken_at = new Date().toISOString();
+              // Only the day is known: noon stands in for the time.
+              const timeAssumed =
+                !args.taken_at && args.entry_date !== todayInZone(tz);
+              if (!args.taken_at) {
+                args.taken_at = instantForDay(
+                  args.entry_date,
+                  tz
+                ).toISOString();
+              }
               let entry: MedicationEntryRow;
               try {
                 entry = await medicationEntryRepository.createEntry(userId, {
                   medication_id: args.medication_id!,
+                  ...(args.schedule_id
+                    ? { schedule_id: args.schedule_id }
+                    : {}),
                   status: args.status,
                   taken_at: args.taken_at,
                   entry_date: args.entry_date!,
@@ -392,11 +494,16 @@ Actions:
                   notes: args.notes ?? null,
                   ...(args.pack_id ? { pack_id: args.pack_id } : {}),
                   ...(args.deduct_pack === false ? { deduct_pack: false } : {}),
+                  ...(timeAssumed && {
+                    custom_fields: { assumed_taken_at: args.taken_at },
+                  }),
                 });
               } catch (error) {
-                // Not the caller's medication: say so, instead of a database error.
+                // Not the caller's medication or slot: say so, instead of a database error.
                 if (error instanceof MedicationEntryReferenceError) {
-                  return ERRORS.NOT_FOUND('Medication', args.medication_id!);
+                  return error.reason === 'schedule_mismatch'
+                    ? ERRORS.NOT_FOUND('Schedule', args.schedule_id!)
+                    : ERRORS.NOT_FOUND('Medication', args.medication_id!);
                 }
                 throw error;
               }
@@ -477,6 +584,7 @@ Actions:
                   site: args.site ?? null,
                   deduct_pen: args.deduct_pen,
                   entry_date: args.entry_date!,
+                  injected_at: instantForDay(args.entry_date, tz).toISOString(),
                   notes: args.notes ?? null,
                 });
               let text = `Injection logged (${injection.dose_mg} mg) for ${dayString(injection.entry_date)}.`;
@@ -500,17 +608,34 @@ Actions:
               );
             }
             case 'create_medication': {
+              // Nutrition fields need diary access, as on the REST route.
+              const nutritionFields = {
+                nutrients: args.nutrients,
+                is_supplement: args.is_supplement,
+                dose_amount: args.dose_amount,
+              };
+              await stripNutritionWritesWithoutDiaryAccess(nutritionFields, {
+                accountId: userId,
+                actorId: actorUserIdFor(userId),
+                keepSupplementFlag: true,
+                targetIsSupplement: async () => false,
+              });
               const med: MedicationMutationRow =
                 await medicationRepository.createMedication(userId, {
                   name: args.name!,
                   strength_value: args.strength_value ?? undefined,
                   strength_unit: args.strength_unit ?? undefined,
-                  dose_amount: args.dose_amount ?? undefined,
+                  dose_amount:
+                    (nutritionFields.dose_amount as
+                      number | null | undefined) ?? undefined,
                   dose_unit: args.dose_unit ?? undefined,
                   type_id: args.type_id ?? undefined,
                   reason_text: args.reason_text ?? undefined,
                   is_glp1: args.is_glp1,
-                  is_supplement: args.is_supplement,
+                  is_supplement: nutritionFields.is_supplement as
+                    boolean | undefined,
+                  nutrients: nutritionFields.nutrients as
+                    MedicationNutrients | undefined,
                   is_active: args.is_active,
                   notes: args.notes ?? undefined,
                 });
@@ -523,6 +648,25 @@ Actions:
               );
             }
             case 'update_medication': {
+              const nutritionFields = {
+                nutrients: args.nutrients,
+                is_supplement: args.is_supplement,
+                dose_amount: args.dose_amount,
+              };
+              await stripNutritionWritesWithoutDiaryAccess(nutritionFields, {
+                accountId: userId,
+                actorId: actorUserIdFor(userId),
+                keepSupplementFlag: false,
+                targetIsSupplement: async () =>
+                  Boolean(
+                    (
+                      (await medicationRepository.getMedicationById(
+                        userId,
+                        args.medication_id
+                      )) as { is_supplement?: boolean } | null
+                    )?.is_supplement
+                  ),
+              });
               const med: MedicationMutationRow | null =
                 await medicationRepository.updateMedication(
                   userId,
@@ -531,12 +675,16 @@ Actions:
                     name: args.name ?? undefined,
                     strength_value: args.strength_value,
                     strength_unit: args.strength_unit,
-                    dose_amount: args.dose_amount,
+                    dose_amount: nutritionFields.dose_amount as
+                      number | null | undefined,
                     dose_unit: args.dose_unit,
                     type_id: args.type_id,
                     reason_text: args.reason_text,
                     is_glp1: args.is_glp1,
-                    is_supplement: args.is_supplement,
+                    is_supplement: nutritionFields.is_supplement as
+                      boolean | undefined,
+                    nutrients: nutritionFields.nutrients as
+                      MedicationNutrients | undefined,
                     is_active: args.is_active,
                     notes: args.notes,
                   }
@@ -573,7 +721,8 @@ Actions:
                 (s) => {
                   let text = `**${s.time_of_day || 'Any time'}** (${s.schedule_type_id})`;
                   if (!s.active) text += ' (inactive)';
-                  if (s.dose_amount) text += ` | ${s.dose_amount}`;
+                  if (s.dose_amount)
+                    text += ` | ${scheduleDose(s.dose_amount, med)}`;
                   if (s.prn_reason) text += ` | PRN: ${s.prn_reason}`;
                   text += `\n  ID: ${s.id}`;
                   return text;

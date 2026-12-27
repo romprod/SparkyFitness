@@ -1,3 +1,4 @@
+import { toCsvLine } from '@/utils/csvLine';
 import type { SleepEntry } from '@/types';
 
 type ReportedStage = 'rem_sleep_seconds' | 'deep_sleep_seconds';
@@ -49,11 +50,5 @@ export function sleepReportCsv(
   headers: string[],
   rows: (string | number | null)[][]
 ): string {
-  return [headers, ...rows]
-    .map((row) =>
-      row
-        .map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`)
-        .join(',')
-    )
-    .join('\n');
+  return [headers, ...rows].map(toCsvLine).join('\n');
 }

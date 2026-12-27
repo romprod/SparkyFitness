@@ -4,6 +4,13 @@ import MedicationMonthCalendar from '@/pages/Medications/MedicationMonthCalendar
 import type { Medication, MedicationEntry } from '@/types/medications';
 
 let mockEntries: Partial<MedicationEntry>[] = [];
+jest.mock('@/hooks/Settings/useWebFeatures', () => ({
+  useWebFeatures: () => ({
+    isEnabled: () => true,
+    isShown: () => true,
+    isExplicitlyOff: () => false,
+  }),
+}));
 jest.mock('@/contexts/PreferencesContext', () => ({
   usePreferences: () => ({
     timezone: 'Europe/London',

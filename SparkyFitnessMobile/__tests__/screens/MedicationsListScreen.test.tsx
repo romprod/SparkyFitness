@@ -13,6 +13,10 @@ jest.mock('../../src/hooks/useMedicationPurchases', () => ({
   useMedicationCostsAccess: () => ({ ownerId: mockCostsOwner }),
 }));
 
+const mockFeatures = { on: true };
+jest.mock('../../src/hooks/useMobileFeatures', () => ({
+  useMobileFeatures: () => ({ isEnabled: () => mockFeatures.on }),
+}));
 jest.mock('../../src/hooks/useMedications', () => ({
   useMedications: jest.fn(),
 }));
@@ -161,6 +165,14 @@ describe('MedicationsListScreen', () => {
   beforeEach(() => {
     mockCostsOwner = 'owner';
     jest.clearAllMocks();
+    mockFeatures.on = true;
+  });
+
+  it('closes when medications are turned off', () => {
+    mockFeatures.on = false;
+    setupScreen([]);
+
+    expect(mockNavigation.goBack).toHaveBeenCalled();
   });
 
   it('lists active medications with a dose and schedule summary', () => {

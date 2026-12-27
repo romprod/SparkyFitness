@@ -197,6 +197,7 @@ describe('MedicationEntryEditScreen', () => {
           notes: 'late',
           status: 'skipped',
         },
+        entry: expect.objectContaining({ id: 'entry-1' }),
       },
       expect.any(Object)
     );

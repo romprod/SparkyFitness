@@ -1,4 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { toastIfKeptOnPhone } from '../../offline/savedOnPhoneToast';
+import { queuedCount } from '../../offline/wellnessQueue';
 import { useTranslation } from 'react-i18next';
 import { Text, TouchableOpacity, View } from 'react-native';
 import Toast from 'react-native-toast-message';
@@ -242,9 +244,11 @@ const Glp1LogInjectionCard: React.FC<Glp1LogInjectionCardProps> = ({
     const injectedAt =
       date === getTodayDate() ? new Date() : new Date(`${date}T12:00:00`);
     submittingRef.current = true;
+    const queuedBefore = queuedCount();
     logInjection.mutate(
       {
         medication_id: med.id,
+        name: med.name,
         site: nasal ? null : site,
         ...(calculatedMode && drawInput
           ? { calculated_draw: drawInput }
@@ -266,6 +270,7 @@ const Glp1LogInjectionCard: React.FC<Glp1LogInjectionCardProps> = ({
           setDoseUnit(nasal ? 'pumps' : 'mg');
           setNotes('');
           setPenChoice(null);
+          if (toastIfKeptOnPhone(queuedBefore, t)) return;
           Toast.show({
             type: 'success',
             text1: t('medications.glp1.log.logged', {

@@ -1,6 +1,6 @@
 import type { MedicationCourseAttributionInput } from '../schemas/api/MedicationCourses.api.zod.ts';
 import { courseEntryMatchesSlot } from './courseAdherence.ts';
-import { addDays } from '../utils/timezone.ts';
+import { addDays, instantHourMinute } from '../utils/timezone.ts';
 import type { MedicationEntryStatus } from './contracts.ts';
 import { getDueDosesForDate, type SharedMedication } from './schedules.ts';
 
@@ -20,13 +20,19 @@ export interface AdherenceEntry extends Omit<
   status: MedicationEntryStatus;
   /** Calendar day, 'YYYY-MM-DD' (a date-time string is tolerated and cut to its day). */
   entry_date: string;
+  /** When the dose was taken (an ISO instant); places an entry logged without a slot. */
+  taken_at?: string | null;
   /** 'injection' rows are GLP-1 injection logs merged into the entries feed. */
   entry_type?: 'entry' | 'injection';
 }
 
-interface AdherenceDueDose {
+/**
+ * The slice of a due dose slot the matching rules read. A slot of a managed
+ * course carries its course fields; a legacy schedule's has none.
+ */
+export interface DueSlot {
   medication: { id: string };
-  schedule: { id: string } & Pick<
+  schedule: { id: string; time_of_day?: string | null } & Pick<
     MedicationCourseAttributionInput,
     | 'course_revision_id'
     | 'course_rule_id'
@@ -38,17 +44,23 @@ interface AdherenceDueDose {
 const entryDay = (entry: { entry_date: string }): string =>
   entry.entry_date.slice(0, 10);
 
+/** A dose logged against a managed course, which never fills a legacy slot. */
+const isCourseEntry = (entry: AdherenceEntry): boolean =>
+  entry.course_origin === true ||
+  !!entry.course_revision_id ||
+  !!entry.course_rule_id ||
+  !!entry.course_slot_key;
+
 /**
- * True when a logged entry belongs to a scheduled due dose slot.
+ * True when a logged entry could fill a scheduled due dose slot on its own. To
+ * place a whole day's entries, use `assignEntriesToDues`, which gives each entry
+ * to one slot only.
  *
  * Entries logged without schedule attribution (e.g. via API or iOS Shortcuts)
  * count for any of the medication's scheduled doses, except PRN logs, which
  * never cover a scheduled slot.
  */
-export function entryMatchesDue(
-  entry: AdherenceEntry,
-  due: AdherenceDueDose
-): boolean {
+export function entryMatchesDue(entry: AdherenceEntry, due: DueSlot): boolean {
   const { course_revision_id, course_rule_id, course_slot_key, scheduled_day } =
     due.schedule;
   if (course_revision_id) {
@@ -75,21 +87,142 @@ export function entryMatchesDue(
     );
   }
   // Explicit managed actuals cannot satisfy legacy medication-level fallbacks.
-  if (
-    entry.course_origin === true ||
-    entry.course_revision_id ||
-    entry.course_rule_id ||
-    entry.course_slot_key ||
-    entry.status === 'prn_taken'
-  )
-    return false;
+  if (isCourseEntry(entry) || entry.status === 'prn_taken') return false;
 
   return (
     entry.schedule_id === due.schedule.id ||
-    (entry.entry_type === 'injection' &&
-      entry.medication_id === due.medication.id) ||
     (entry.medication_id === due.medication.id && !entry.schedule_id)
   );
+}
+
+/** Key of one dose slot in the map `assignEntriesToDues` returns. */
+export function doseSlotKey(medicationId: string, scheduleId: string): string {
+  return `${medicationId}:${scheduleId}`;
+}
+
+/** `doseSlotKey` of a due dose; one course rule can be due several times a day. */
+export function dueSlotKey(due: DueSlot): string {
+  return doseSlotKey(
+    due.medication.id,
+    due.schedule.course_slot_key ?? due.schedule.id
+  );
+}
+
+const isDone = (entry: AdherenceEntry | undefined): boolean =>
+  entry?.status === 'taken' || entry?.status === 'skipped';
+
+/** Minutes after midnight of an 'HH:mm' or 'HH:mm:ss' time, or null. */
+function slotMinutes(timeOfDay: string | null | undefined): number | null {
+  if (!timeOfDay) return null;
+  const match = /^(\d{1,2}):(\d{2})/.exec(timeOfDay);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/** Minutes after midnight of an instant in the given timezone, or null. */
+function entryMinutes(
+  takenAt: string | null | undefined,
+  timezone: string
+): number | null {
+  if (!takenAt) return null;
+  const time = new Date(takenAt).getTime();
+  if (!Number.isFinite(time)) return null;
+  const { hour, minute } = instantHourMinute(time, timezone);
+  return hour * 60 + minute;
+}
+
+/**
+ * Matches one day's logged entries to that day's due dose slots, each entry to at most
+ * one slot and each slot to at most one entry. Returns the entry of each matched slot,
+ * keyed by `dueSlotKey`.
+ *
+ * Completed entries (taken or skipped) are placed before snoozed ones, so a snooze never
+ * keeps a slot from a dose that completed it (a snoozed GLP-1 dose later logged as an
+ * injection, which names no slot). Within each group:
+ *
+ * 1. An entry that names its slot (`schedule_id`) takes it; the first such entry wins.
+ * 2. Entries logged without one (the API, MCP, iOS Shortcuts, GLP-1 injection rows),
+ *    oldest first, each take the open slot of their medication whose time is nearest
+ *    the time they were taken in `timezone`; with no time to compare, the earliest open
+ *    slot. An entry finds no slot once its medication's are all taken.
+ *
+ * As-needed (PRN) logs never take a scheduled slot. A managed course's slot is
+ * filled only by an entry logged for exactly that slot, and such an entry never
+ * fills a legacy one.
+ *
+ * `entries` must be the entries of the day the `dues` belong to.
+ */
+export function assignEntriesToDues<E extends AdherenceEntry>(
+  dues: readonly DueSlot[],
+  entries: readonly E[],
+  timezone: string
+): Map<string, E> {
+  const assigned = new Map<string, E>();
+  const managed = dues.filter((d) => d.schedule.course_revision_id);
+  const legacy = dues.filter((d) => !d.schedule.course_revision_id);
+  const slotKeys = new Set(
+    legacy.map((d) => doseSlotKey(d.medication.id, d.schedule.id))
+  );
+
+  const claimNamed = (named: readonly E[]) => {
+    for (const entry of named) {
+      if (!entry.schedule_id) continue;
+      const key = doseSlotKey(entry.medication_id, entry.schedule_id);
+      if (slotKeys.has(key) && !assigned.has(key)) assigned.set(key, entry);
+    }
+  };
+
+  const placeLoose = (loose: readonly E[]) => {
+    const ordered = loose
+      .map((entry, index) => ({
+        entry,
+        index,
+        minutes: entryMinutes(entry.taken_at, timezone),
+      }))
+      // Oldest first; entries without a time keep their order after the timed ones.
+      .sort((a, b) => {
+        if (a.minutes === null && b.minutes === null) return a.index - b.index;
+        if (a.minutes === null) return 1;
+        if (b.minutes === null) return -1;
+        return a.minutes - b.minutes || a.index - b.index;
+      });
+
+    for (const { entry, minutes } of ordered) {
+      let best: { key: string; distance: number } | null = null;
+      let firstOpen: string | null = null;
+      for (const due of legacy) {
+        if (due.medication.id !== entry.medication_id) continue;
+        const key = doseSlotKey(due.medication.id, due.schedule.id);
+        if (assigned.has(key)) continue;
+        firstOpen ??= key;
+        const slot = slotMinutes(due.schedule.time_of_day);
+        if (minutes === null || slot === null) continue;
+        const distance = Math.abs(slot - minutes);
+        if (!best || distance < best.distance) best = { key, distance };
+      }
+      const key = best?.key ?? firstOpen;
+      if (key) assigned.set(key, entry);
+    }
+  };
+
+  for (const due of managed) {
+    const matches = entries.filter((e) => entryMatchesDue(e, due));
+    const entry = matches.find((e) => isDone(e)) ?? matches[0];
+    if (entry) assigned.set(dueSlotKey(due), entry);
+  }
+
+  const placeable = entries.filter(
+    (e) => e.status !== 'prn_taken' && !isCourseEntry(e)
+  );
+  for (const group of [
+    placeable.filter((e) => isDone(e)),
+    placeable.filter((e) => !isDone(e)),
+  ]) {
+    claimNamed(group);
+    placeLoose(group.filter((e) => !e.schedule_id));
+  }
+
+  return assigned;
 }
 
 // --- Today's checklist ------------------------------------------------------
@@ -103,15 +236,13 @@ export interface ChecklistProgress {
 
 /** How many of a day's due doses have been taken or skipped. */
 export function computeChecklistProgress(
-  dueDoses: AdherenceDueDose[],
-  entries: AdherenceEntry[]
+  dueDoses: readonly DueSlot[],
+  entries: readonly AdherenceEntry[],
+  timezone: string
 ): ChecklistProgress {
+  const assigned = assignEntriesToDues(dueDoses, entries, timezone);
   const completed = dueDoses.filter((due) =>
-    entries.some(
-      (e) =>
-        entryMatchesDue(e, due) &&
-        (e.status === 'taken' || e.status === 'skipped')
-    )
+    isDone(assigned.get(dueSlotKey(due)))
   ).length;
   const total = dueDoses.length;
   return {
@@ -151,7 +282,7 @@ export interface AdherenceSummary {
 
 export interface ComputeAdherenceInput<M extends SharedMedication> {
   medications: M[];
-  entries: AdherenceEntry[];
+  entries: readonly AdherenceEntry[];
   /** Last day of the window, 'YYYY-MM-DD'. */
   endDate: string;
   timezone: string;
@@ -192,32 +323,13 @@ export function computeAdherence<M extends SharedMedication>({
     const dayDue = getDueDosesForDate(medications, date, timezone);
     const dayEntries = entries.filter((e) => entryDay(e) === date);
 
-    let dayTaken = 0;
-    let daySkipped = 0;
-    for (const dose of dayDue) {
-      if (
-        dayEntries.some(
-          (e) =>
-            entryMatchesDue(e, dose) &&
-            (e.status === 'taken' || e.status === 'prn_taken')
-        )
-      ) {
-        dayTaken++;
-      } else if (
-        dayEntries.some(
-          (e) => entryMatchesDue(e, dose) && e.status === 'skipped'
-        )
-      ) {
-        daySkipped++;
-      }
-    }
+    const assigned = assignEntriesToDues(dayDue, dayEntries, timezone);
+    const statusOf = (dose: (typeof dayDue)[number]) =>
+      assigned.get(dueSlotKey(dose))?.status;
+    const dayTaken = dayDue.filter((d) => statusOf(d) === 'taken').length;
+    const daySkipped = dayDue.filter((d) => statusOf(d) === 'skipped').length;
     const prnTaken = dayEntries.filter(
-      (e) =>
-        e.status === 'prn_taken' &&
-        e.course_origin !== true &&
-        !e.course_revision_id &&
-        !e.course_rule_id &&
-        !e.course_slot_key
+      (e) => e.status === 'prn_taken' && !isCourseEntry(e)
     ).length;
     // Scheduled taken + as-needed activity, capped at what was due.
     const effectiveTaken =
@@ -249,13 +361,7 @@ export function computeAdherence<M extends SharedMedication>({
 
   const hasSkips = (date: string): boolean =>
     entries.some(
-      (e) =>
-        entryDay(e) === date &&
-        e.status === 'skipped' &&
-        e.course_origin !== true &&
-        !e.course_revision_id &&
-        !e.course_rule_id &&
-        !e.course_slot_key
+      (e) => entryDay(e) === date && e.status === 'skipped' && !isCourseEntry(e)
     );
 
   // Walk back from the newest day. Today does not break the streak while it is still open

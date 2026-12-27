@@ -156,7 +156,7 @@ describe('Labs page', () => {
       await screen.findByRole('heading', { name: 'Add lab panel' })
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Import from a report' })
+      screen.getByRole('button', { name: 'Import data' })
     ).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Add lab result' })

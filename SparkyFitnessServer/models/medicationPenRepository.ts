@@ -21,6 +21,7 @@ import {
 } from '../services/medicationInventoryDashboardClassification.js';
 import { courseProblem } from './medicationCourseRepository.js';
 import { getClient } from '../db/poolManager.js';
+import { findOwnRow, storedRowForTakenId } from './clientMintedRow.js';
 import type {
   CreatePenBody,
   UpdatePenBody,
@@ -101,10 +102,12 @@ async function createPen(
       `INSERT INTO medication_pens (
          medication_id, user_id, kind, label, dose_mg, concentration_mg_ml, volume_ml,
          doses_total, doses_used, status, opened_at, expiry_date, bud_date,
-         reorder_flag, reorder_threshold, notes, source, custom_fields, label_mass_mg, prescription_id)
+         reorder_flag, reorder_threshold, notes, source, custom_fields, label_mass_mg, prescription_id, id)
        VALUES ($1,$2, COALESCE($3,'pen'),$4,$5,$6,$7,$8, COALESCE($9,0),
          COALESCE($10,'sealed'),$11,$12,$13, COALESCE($14, FALSE),$15,$16,
-         COALESCE($17,'manual'), COALESCE($18,'{}'::jsonb),$19,$20)
+         COALESCE($17,'manual'), COALESCE($18,'{}'::jsonb),$19,$20,
+         COALESCE($21::uuid, gen_random_uuid()))
+       ON CONFLICT (id) DO NOTHING
        RETURNING ${penColumns(userId)}`,
       [
         medicationId,
@@ -127,9 +130,22 @@ async function createPen(
         data.custom_fields ? JSON.stringify(data.custom_fields) : null,
         data.label_mass_mg ?? null,
         prescriptionId,
+        data.id ?? null,
       ]
     );
     const pen = result.rows[0];
+    if (!pen) {
+      // A repeated create: answer with the stored item and leave its preparation alone.
+      const stored = await storedRowForTakenId(
+        client,
+        userId,
+        'medication_pens',
+        penColumns(userId),
+        data.id
+      );
+      if (!joined) await client.query('COMMIT');
+      return stored;
+    }
     if (data.preparation && canonical) {
       await client.query(
         `INSERT INTO medication_preparations (pen_id,user_id,medication_id,mode,mass_value,mass_unit,final_volume_ml,mass_mg,concentration_mg_ml,prepared_date,diluent,label_concentration_value,label_concentration_unit)
@@ -180,6 +196,11 @@ async function createPen(
   } finally {
     if (!joined) client.release();
   }
+}
+
+/** The pen a repeated create already made. */
+function findPen(userId: string, id: string) {
+  return findOwnRow(userId, 'medication_pens', PEN_COLS, id);
 }
 
 async function listPens(userId: string, medicationId?: string) {
@@ -591,4 +612,4 @@ async function deletePen(userId: string, id: string) {
 }
 
 export { createPen, listPens, updatePen, deletePen };
-export default { createPen, listPens, updatePen, deletePen };
+export default { createPen, findPen, listPens, updatePen, deletePen };

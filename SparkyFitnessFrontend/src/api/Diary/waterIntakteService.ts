@@ -1,11 +1,16 @@
 import { apiCall } from '@/api/api';
 import type {
+  LogWaterIntakeAmountBody,
   UpsertWaterIntakeBody,
   WaterIntakeDayTotals,
   WaterIntakeLogEntry,
 } from '@workspace/shared';
 
-export type { WaterIntakeDayTotals, WaterIntakeLogEntry };
+export type {
+  LogWaterIntakeAmountBody,
+  WaterIntakeDayTotals,
+  WaterIntakeLogEntry,
+};
 export type UpdateWaterPayload = UpsertWaterIntakeBody;
 
 export interface LogWaterAmountPayload {
@@ -35,6 +40,15 @@ export const updateWaterIntake = async (payload: UpdateWaterPayload) => {
 /** Logs an exact amount (mL) as one itemized water entry. */
 export const logWaterAmount = async (payload: LogWaterAmountPayload) => {
   return apiCall('/measurements/water-intake/amount', {
+    method: 'POST',
+    body: payload,
+  });
+};
+
+export const logCustomWaterAmount = async (
+  payload: LogWaterIntakeAmountBody
+) => {
+  return apiCall('/v2/measurements/water-intake/custom', {
     method: 'POST',
     body: payload,
   });

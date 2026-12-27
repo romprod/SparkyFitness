@@ -37,6 +37,15 @@ vi.mock('../services/demoSeedService.js', () => ({
 vi.mock('../services/doseReminderService.js', () => ({
   scheduleDoseReminders: mocks.doseReminders,
 }));
+vi.mock('../models/sleepScoreRepository.js', () => ({
+  backfillSleepScores: vi.fn(async () => 0),
+}));
+vi.mock('../integrations/garminconnect/garminWeightPush.js', () => ({
+  runNightlyWeightPush: vi.fn(),
+}));
+vi.mock('../integrations/garminconnect/garminWaterPush.js', () => ({
+  runScheduledWaterPush: vi.fn(),
+}));
 vi.mock('../integrations/intervals/intervalsNutritionPush.js', () => ({
   runNightlyNutritionPush: mocks.intervalsPush,
 }));
@@ -74,6 +83,24 @@ describe('scheduleBackgroundJobs', () => {
         distributed: true,
       })
     );
+    expect(mocks.schedule).toHaveBeenCalledWith(
+      '50 23 * * *',
+      expect.any(Function),
+      expect.objectContaining({
+        name: 'garmin-weight-push',
+        noOverlap: true,
+        distributed: true,
+      })
+    );
+    expect(mocks.schedule).toHaveBeenCalledWith(
+      '25 * * * *',
+      expect.any(Function),
+      expect.objectContaining({
+        name: 'garmin-water-push',
+        noOverlap: true,
+        distributed: true,
+      })
+    );
     // Challenges: score queue every minute, nightly catch-up, hourly finalise.
     expect(mocks.schedule).toHaveBeenCalledWith(
       '* * * * *',
@@ -99,7 +126,25 @@ describe('scheduleBackgroundJobs', () => {
       expect.any(Function),
       expect.objectContaining({ name: 'ai-coach-checkins', distributed: true })
     );
-    expect(mocks.schedule).toHaveBeenCalledTimes(6);
+    expect(mocks.schedule).toHaveBeenCalledWith(
+      '*/10 * * * *',
+      expect.any(Function),
+      expect.objectContaining({
+        name: 'sleep-score-backfill',
+        distributed: true,
+        noOverlap: true,
+      })
+    );
+    expect(mocks.schedule).toHaveBeenCalledWith(
+      '*/15 * * * * *',
+      expect.any(Function),
+      expect.objectContaining({
+        name: 'food-source-sync',
+        noOverlap: true,
+        distributed: true,
+      })
+    );
+    expect(mocks.schedule).toHaveBeenCalledTimes(11);
   });
 
   it('waits for Open Food Facts setup before starting the remaining jobs', async () => {

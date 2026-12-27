@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import fs from 'fs';
 import path from 'path';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -27,6 +28,15 @@ function localesVersion(dir: string): string {
 export default defineConfig(({ mode }) => {
   const backendHost = process.env.VITE_BACKEND_HOST || 'localhost';
   const target = `http://${backendHost}:3010`;
+  const localesDir = path.resolve(__dirname, 'public/locales');
+  const availableLocales = fs.existsSync(localesDir)
+    ? fs
+        .readdirSync(localesDir)
+        .filter((dir) =>
+          fs.existsSync(path.join(localesDir, dir, 'translation.json'))
+        )
+        .sort()
+    : [];
   return {
     // react-grid-layout reads process.env["NODE_ENV"] at runtime, but the
     // browser has no `process`. Shim just the env object so it resolves in both
@@ -37,6 +47,7 @@ export default defineConfig(({ mode }) => {
       __LOCALES_VERSION__: JSON.stringify(
         localesVersion(path.resolve(__dirname, 'public/locales'))
       ),
+      __AVAILABLE_LOCALES__: JSON.stringify(availableLocales),
     },
     server: {
       host: '::',

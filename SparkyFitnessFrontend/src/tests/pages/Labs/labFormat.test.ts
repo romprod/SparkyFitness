@@ -10,9 +10,9 @@ import {
   formatLabValue,
   labNumber,
   labResultText,
-  readFileAsBase64,
 } from '@/pages/Labs/labFormat';
 import { result } from './labsTestKit';
+import { readFileAsBase64 } from '@/utils/documentFile';
 
 describe('labFormat', () => {
   it('keeps the decimals a value was entered with', () => {

@@ -22,6 +22,17 @@ import {
   cycleAssumptionFixture,
 } from '@/tests/fixtures/medicationInventoryProjection';
 
+jest.mock('@/contexts/ActiveUserContext', () => ({
+  useActiveUser: () => ({ isActingOnBehalf: false }),
+}));
+jest.mock(
+  '@/hooks/Settings/useFeatureChoices',
+  () => jest.requireActual('@/tests/mocks/webFeatures').featureChoicesModule
+);
+jest.mock(
+  '@/hooks/useCycle',
+  () => jest.requireActual('@/tests/mocks/webFeatures').cycleModule
+);
 jest.mock('@/pages/Medications/MedicationDailyLog', () => ({
   __esModule: true,
   default: () => null,

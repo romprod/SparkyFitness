@@ -2,6 +2,13 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom';
 import { MemoryRouter } from 'react-router-dom';
 import Medications from '@/pages/Medications/Medications';
+jest.mock('@/hooks/Settings/useWebFeatures', () => ({
+  useWebFeatures: () => ({
+    isEnabled: () => true,
+    isShown: () => true,
+    isExplicitlyOff: () => false,
+  }),
+}));
 jest.mock('@/pages/Medications/MedicationDailyLog', () => ({
   __esModule: true,
   default: () => null,

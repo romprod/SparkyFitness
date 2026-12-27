@@ -1,7 +1,16 @@
 import LabMarkerHelp from './LabMarkerHelp';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { FileUp, MoreVertical, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  ChevronDown,
+  FileUp,
+  FileSpreadsheet,
+  MoreVertical,
+  Pencil,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import {
   LAB_MARKER_PRESETS,
   buildLabMarkers,
@@ -51,6 +60,8 @@ import MetabolicTestsCard from './MetabolicTestsCard';
 import BodyCompScansCard from './BodyCompScansCard';
 import EcgRecordingsCard from './EcgRecordingsCard';
 import HealthDocumentsCard from './HealthDocumentsCard';
+import ClinicalRecordImportDialog from '@/pages/Settings/ClinicalRecordImportDialog';
+import { invalidateClinicalRecords } from '@/hooks/ClinicalRecords/useClinicalRecords';
 import LabMarkerChart from './LabMarkerChart';
 import LabResultDialog from './LabResultDialog';
 import { formatLabRange, labResultText } from './labFormat';
@@ -65,6 +76,7 @@ const statusVariant = (status: string) =>
 
 const Labs = () => {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
   const { user } = useAuth();
   const activeOwnerId = user?.activeUserId ?? user?.id ?? null;
   const profile = useProfileQuery(activeOwnerId ?? undefined);
@@ -114,6 +126,7 @@ const Labs = () => {
 
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [clinicalImportOpen, setClinicalImportOpen] = useState(false);
   const [editing, setEditing] = useState<LabResultResponse | null>(null);
   const [deleteResult, setDeleteResult] = useState<LabResultResponse | null>(
     null
@@ -172,7 +185,11 @@ const Labs = () => {
         : status === 'high'
           ? t('labs.status.high', 'High')
           : t('labs.status.inRange', 'In range');
-    return <Badge variant={statusVariant(status)}>{text}</Badge>;
+    return (
+      <Badge className="shrink-0" variant={statusVariant(status)}>
+        {text}
+      </Badge>
+    );
   };
 
   const loading = customMarkers.isLoading || latest.isLoading;
@@ -215,10 +232,35 @@ const Labs = () => {
               ? t('common.close', 'Close')
               : t('labs.panels.add', 'Add lab panel')}
           </Button>
-          <Button variant="outline" onClick={() => setImportOpen(true)}>
-            <FileUp className="mr-2 h-4 w-4" />
-            {t('labs.import.cta', 'Import from a report')}
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" className="flex items-center gap-1.5">
+                <FileUp className="h-4 w-4" />
+                <span>{t('labs.import.dataCta', 'Import data')}</span>
+                <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              <DropdownMenuItem
+                onSelect={() => setImportOpen(true)}
+                className="cursor-pointer"
+              >
+                <FileUp className="mr-2 h-4 w-4" />
+                <span>
+                  {t('labs.import.fromReport', 'From a report (PDF / image)')}
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => setClinicalImportOpen(true)}
+                className="cursor-pointer"
+              >
+                <FileSpreadsheet className="mr-2 h-4 w-4" />
+                <span>
+                  {t('labs.import.clinicalRecord', 'From C-CDA (XML / zip)')}
+                </span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button onClick={() => setAddOpen(true)}>
             <Plus className="mr-2 h-4 w-4" />
             {t('labs.add', 'Add lab result')}
@@ -304,7 +346,7 @@ const Labs = () => {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
           <Card>
             <CardContent className="p-0">
               <ul
@@ -332,8 +374,8 @@ const Labs = () => {
                         </div>
                       </div>
                       {marker.latest && (
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm">
+                        <div className="flex max-w-[60%] shrink-0 items-center gap-2">
+                          <span className="min-w-0 break-words text-sm">
                             {labResultText(marker.latest)}
                           </span>
                           {statusLabel(marker.latest, marker)}
@@ -528,6 +570,17 @@ const Labs = () => {
           markers={markers}
           labels={labels}
           sex={sex}
+        />
+      )}
+
+      {clinicalImportOpen && (
+        <ClinicalRecordImportDialog
+          open
+          onOpenChange={setClinicalImportOpen}
+          onImportComplete={() => {
+            // Refreshes the labs and check-in measurement queries
+            invalidateClinicalRecords(queryClient);
+          }}
         />
       )}
 

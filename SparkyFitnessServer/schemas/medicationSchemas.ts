@@ -8,6 +8,7 @@ import {
   medicationVialLabelMassSchema,
 } from '@workspace/shared';
 import { z } from 'zod/v4';
+import { SERUM_CURVE_MIN_STEP_DAYS } from '@workspace/shared';
 import { optionalNullableNumber, optionalNullableInt } from './schema.utils.js';
 
 const customFields = z.record(z.string(), z.unknown()).nullable().optional();
@@ -53,6 +54,7 @@ export const MedicationNutrientsSchema = z
     caffeine_mg: nutrientValue.optional(),
     water_ml: nutrientValue.optional(),
     alcohol_g: nutrientValue.optional(),
+    added_sugars: nutrientValue.optional(),
     custom_nutrients: z.record(z.string(), nutrientValue).optional(),
   })
   .strict();
@@ -61,7 +63,10 @@ export type MedicationNutrients = z.infer<typeof MedicationNutrientsSchema>;
 // --------------------------------------------------------------------------
 // Schedules
 // --------------------------------------------------------------------------
-export const CreateScheduleBodySchema = z
+/** An id the mobile app picked, so it can repeat a create (#4263). */
+const clientMintedId = z.string().uuid().optional();
+
+const ScheduleFieldsSchema = z
   .object({
     schedule_type_id: z.string().min(1, 'schedule_type_id is required'),
     time_of_day: optionalNullableString, // 'HH:MM' or 'HH:MM:SS'
@@ -84,10 +89,13 @@ export const CreateScheduleBodySchema = z
     custom_fields: customFields,
   })
   .loose();
+export const CreateScheduleBodySchema = ScheduleFieldsSchema.extend({
+  id: clientMintedId,
+});
 export type CreateScheduleBody = z.infer<typeof CreateScheduleBodySchema>;
 
 // Update is a partial patch — every field optional, including schedule_type_id.
-export const UpdateScheduleBodySchema = CreateScheduleBodySchema.partial();
+export const UpdateScheduleBodySchema = ScheduleFieldsSchema.partial();
 export type UpdateScheduleBody = z.infer<typeof UpdateScheduleBodySchema>;
 
 // Moving schedules: end the named rules on `end_date` and start copies on `new_start_date`.
@@ -139,13 +147,38 @@ const MedicationFieldsSchema = z.object({
     .optional(),
 });
 
-export const CreateMedicationBodySchema = MedicationFieldsSchema.loose();
+export const CreateMedicationBodySchema = MedicationFieldsSchema.extend({
+  id: clientMintedId,
+}).loose();
 export type CreateMedicationBody = z.infer<typeof CreateMedicationBodySchema>;
 
 // Update is a partial patch — every field optional, including name.
 export const UpdateMedicationBodySchema =
   MedicationFieldsSchema.partial().loose();
 export type UpdateMedicationBody = z.infer<typeof UpdateMedicationBodySchema>;
+
+// Stock (#4413). An omitted key is left as stored.
+const stockAmount = z.number().min(0).max(1_000_000);
+export const UpdateMedicationStockBodySchema = z
+  .object({
+    quantity: stockAmount.nullable().optional(),
+    add: stockAmount.positive().optional(),
+    units_per_dose: stockAmount.positive().nullable().optional(),
+    low_stock_threshold: stockAmount.nullable().optional(),
+    low_stock_days: z.number().int().min(0).max(365).nullable().optional(),
+    // When `quantity` was counted, for a count made with no connection.
+    counted_at: z.string().datetime({ offset: true }).optional(),
+    // Repeats of the same refill are added once.
+    refill_id: z.string().uuid().optional(),
+  })
+  .strict()
+  .refine((body) => body.add === undefined || body.quantity === undefined, {
+    message: 'Send either quantity or add, not both',
+    path: ['add'],
+  });
+export type UpdateMedicationStockBody = z.infer<
+  typeof UpdateMedicationStockBodySchema
+>;
 
 // --------------------------------------------------------------------------
 // Pens / vials
@@ -178,8 +211,11 @@ const PenFieldsSchema = z.object({
   source: z.string().optional(),
   custom_fields: customFields,
 });
-export const CreatePenBodySchema = PenFieldsSchema.loose().superRefine(
-  (data, context) => {
+export const CreatePenBodySchema = PenFieldsSchema.extend({
+  id: clientMintedId,
+})
+  .loose()
+  .superRefine((data, context) => {
     if (data.expected_preparation_queue_state !== undefined)
       context.addIssue({
         code: 'custom',
@@ -196,8 +232,7 @@ export const CreatePenBodySchema = PenFieldsSchema.loose().superRefine(
         path: ['label_mass_mg'],
         message: 'A vial label amount requires vial stock.',
       });
-  }
-);
+  });
 export type CreatePenBody = z.infer<typeof CreatePenBodySchema>;
 export const UpdatePenBodySchema = PenFieldsSchema.partial()
   .extend({
@@ -241,6 +276,8 @@ export const CreateInjectionBodySchema = z
     deduct_pen: z.boolean().optional(),
     source: z.string().optional(),
     custom_fields: customFields,
+    /** Replay key from the mobile offline queue. */
+    client_id: z.string().uuid().optional(),
   })
   .loose()
   .superRefine((data, context) => {
@@ -332,7 +369,7 @@ export type UpdateInjectionBody = z.infer<typeof UpdateInjectionBodySchema>;
 // --------------------------------------------------------------------------
 // Titration / taper steps
 // --------------------------------------------------------------------------
-export const CreateTitrationStepBodySchema = z
+const TitrationStepFieldsSchema = z
   .object({
     dose_mg: z.number(),
     dose_unit: z.string().optional(),
@@ -346,13 +383,16 @@ export const CreateTitrationStepBodySchema = z
     custom_fields: customFields,
   })
   .loose();
+export const CreateTitrationStepBodySchema = TitrationStepFieldsSchema.extend({
+  id: clientMintedId,
+});
 export type CreateTitrationStepBody = z.infer<
   typeof CreateTitrationStepBodySchema
 >;
 
 // Update is a partial patch — every field optional, including dose_mg.
 export const UpdateTitrationStepBodySchema =
-  CreateTitrationStepBodySchema.partial();
+  TitrationStepFieldsSchema.partial();
 export type UpdateTitrationStepBody = z.infer<
   typeof UpdateTitrationStepBodySchema
 >;
@@ -385,13 +425,29 @@ export const ListMedicationsQuerySchema = z
   .loose();
 export type ListMedicationsQuery = z.infer<typeof ListMedicationsQuerySchema>;
 
+const SERUM_CURVE_MAX_DAY = 36500;
+const serumCurveDay = z.coerce
+  .number()
+  .finite()
+  .min(-SERUM_CURVE_MAX_DAY)
+  .max(SERUM_CURVE_MAX_DAY);
+
 export const SerumCurveQuerySchema = z
   .object({
-    fromDay: z.coerce.number().optional(),
-    toDay: z.coerce.number().optional(),
-    stepDays: z.coerce.number().optional(),
+    fromDay: serumCurveDay.optional(),
+    toDay: serumCurveDay.optional(),
+    stepDays: z.coerce
+      .number()
+      .finite()
+      .min(SERUM_CURVE_MIN_STEP_DAYS)
+      .optional(),
   })
-  .loose();
+  .loose()
+  .refine(
+    (q) =>
+      q.fromDay === undefined || q.toDay === undefined || q.toDay >= q.fromDay,
+    { message: 'toDay must not be before fromDay', path: ['toDay'] }
+  );
 export type SerumCurveQuery = z.infer<typeof SerumCurveQuerySchema>;
 
 // --------------------------------------------------------------------------
@@ -414,6 +470,8 @@ export const CreateMedicationEntryBodySchema = z
     custom_fields: customFields,
     pack_id: z.string().uuid().optional(),
     deduct_pack: z.boolean().optional(),
+    /** Replay key from the mobile offline queue. */
+    client_id: z.string().uuid().optional(),
   })
   .loose()
   .superRefine((data, context) => {
@@ -469,6 +527,18 @@ export const UpdateMedicationEntryBodySchema = z
     entry_date: optionalDateString,
     notes: optionalNullableString,
     custom_fields: customFields,
+    // The status/day/slot this caller observed before writing. The
+    // repository rechecks each in the UPDATE's WHERE, so a stale read (e.g.
+    // a batch that decided a slot was pending) can neither overwrite a
+    // decision recorded between the read and the commit, nor act on a row
+    // that has since moved to another day or slot. Optional: writers that
+    // did not read the row first omit them and keep the unconditional
+    // behaviour.
+    expected_status: z
+      .enum(['taken', 'skipped', 'snoozed', 'prn_taken'])
+      .optional(),
+    expected_entry_date: optionalDateString,
+    expected_schedule_id: z.string().uuid().nullable().optional(),
   })
   .loose()
   .superRefine((data, context) => {

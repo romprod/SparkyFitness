@@ -31,6 +31,7 @@ export const injectionEntriesSchema = z.object({
   custom_fields: z.unknown(),
   created_at: z.date().optional(),
   updated_at: z.date().optional(),
+  client_id: z.string().nullable(),
 });
 
 export const injectionEntriesInitializerSchema = z.object({
@@ -62,6 +63,7 @@ export const injectionEntriesInitializerSchema = z.object({
   custom_fields: z.unknown().optional(),
   created_at: z.date().optional(),
   updated_at: z.date().optional(),
+  client_id: z.string().optional().nullable(),
 });
 
 export const injectionEntriesMutatorSchema =

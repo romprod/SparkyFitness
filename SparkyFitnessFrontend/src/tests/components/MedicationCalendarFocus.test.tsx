@@ -8,6 +8,13 @@ import {
 } from '@/tests/fixtures/medicationLogWeek';
 import { courseMedication } from '@/tests/fixtures/medicationCourses';
 let mockScope = 'owner';
+jest.mock('@/hooks/Settings/useWebFeatures', () => ({
+  useWebFeatures: () => ({
+    isEnabled: () => true,
+    isShown: () => true,
+    isExplicitlyOff: () => false,
+  }),
+}));
 jest.mock('@/pages/Medications/MedicationDailyLog', () => ({
   __esModule: true,
   default: () => null,

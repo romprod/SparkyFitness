@@ -281,11 +281,12 @@ describe.runIf(process.env.MEDICATION_COURSE_COMPAT_INTEGRATION === '1')(
       const merged = await entries.listEntriesWithInjections(owner, {
         medicationId: f.med,
       });
-      expect(merged.map((row) => row.id).sort()).toEqual(
+      expect(merged.map((row: { id: string }) => row.id).sort()).toEqual(
         [entry.id, injection.id].sort()
       );
       expect(
-        merged.find((row) => row.id === injection.id).course_slot_key
+        merged.find((row: { id: string }) => row.id === injection.id)
+          .course_slot_key
       ).toBe(attribution(f).course_slot_key);
       const updated = await injections.updateInjection(owner, injection.id, {
         notes: 'Synthetic historical note',

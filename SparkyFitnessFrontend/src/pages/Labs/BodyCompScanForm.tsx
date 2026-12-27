@@ -23,7 +23,7 @@ import {
   useReadBodyCompReportMutation,
 } from '@/hooks/Labs/useBodyCompScans';
 import { useUploadHealthDocumentMutation } from '@/hooks/Labs/useHealthDocuments';
-import { readFileAsBase64 } from '@/pages/Labs/labFormat';
+import { readFileAsBase64 } from '@/utils/documentFile';
 
 type Answer = '' | 'yes' | 'no';
 const SELECT_CLASS =

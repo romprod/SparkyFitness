@@ -3,6 +3,7 @@ import {
   createMockDbClient,
   type MockDbClient,
 } from './helpers/mockDbClient.js';
+import { withoutCoursesOrPacks } from './helpers/courseAndPackQueries.js';
 import medicationEntryRepository from '../models/medicationEntryRepository.js';
 import { v4 as uuidv4 } from 'uuid';
 import { getClient } from '../db/poolManager.js';
@@ -10,6 +11,7 @@ import { MedicationEntryReferenceError } from '../utils/medicationEntryErrors.js
 
 vi.mock('../db/poolManager', () => ({
   getClient: vi.fn(),
+  signedInUserIdOr: vi.fn((userId: string) => userId),
 }));
 
 describe('medicationEntryRepository.createEntry — nutrient snapshot', () => {
@@ -21,12 +23,12 @@ describe('medicationEntryRepository.createEntry — nutrient snapshot', () => {
   beforeEach(() => {
     mockClient = createMockDbClient();
     mockClient.query.mockReset();
-    vi.mocked(getClient).mockResolvedValue(mockClient);
+    vi.mocked(getClient).mockResolvedValue({
+      ...mockClient,
+      query: withoutCoursesOrPacks(mockClient.query),
+    } as never);
     mockClient.query.mockClear();
-    mockClient.query
-      .mockResolvedValue({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: medicationId }] });
+    mockClient.query.mockResolvedValue({ rows: [] });
   });
 
   afterEach(() => {
@@ -36,6 +38,8 @@ describe('medicationEntryRepository.createEntry — nutrient snapshot', () => {
   it('snapshots the medication nutrients for a supplement entry', async () => {
     const nutrients = { calcium: 500, custom_nutrients: { boron: 3 } };
     mockClient.query
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // advisory lock
       .mockResolvedValueOnce({
         rows: [
           {
@@ -48,6 +52,7 @@ describe('medicationEntryRepository.createEntry — nutrient snapshot', () => {
           },
         ],
       }) // medication lookup
+      .mockResolvedValueOnce({ rows: [] }) // nearby synced-dose lookup
       .mockResolvedValueOnce({
         rows: [{ id: entryId, nutrients_snapshot: nutrients }],
       }); // INSERT
@@ -69,12 +74,14 @@ describe('medicationEntryRepository.createEntry — nutrient snapshot', () => {
     expect(insertCall).toBeDefined();
     expect(insertCall![0]).toContain('nutrients_snapshot');
     const insertParams = insertCall![1] as unknown[];
-    expect(insertParams[13]).toBe(JSON.stringify(nutrients));
+    expect(insertParams[14]).toBe(JSON.stringify(nutrients));
     expect(result.id).toBe(entryId);
   });
 
   it('leaves nutrients_snapshot NULL for a non-supplement entry', async () => {
     mockClient.query
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // advisory lock
       .mockResolvedValueOnce({
         rows: [
           {
@@ -87,6 +94,7 @@ describe('medicationEntryRepository.createEntry — nutrient snapshot', () => {
           },
         ],
       }) // medication lookup
+      .mockResolvedValueOnce({ rows: [] }) // nearby synced-dose lookup
       .mockResolvedValueOnce({ rows: [{ id: entryId }] }); // INSERT
 
     await medicationEntryRepository.createEntry(userId, {
@@ -98,12 +106,14 @@ describe('medicationEntryRepository.createEntry — nutrient snapshot', () => {
       String(c[0]).includes('INSERT INTO medication_entries')
     );
     const insertParams = insertCall![1] as unknown[];
-    expect(insertParams[13]).toBeNull();
+    expect(insertParams[14]).toBeNull();
   });
 
   it('forces a supplement dose_amount_snapshot from the medication, ignoring a client-supplied value', async () => {
     const nutrients = { calcium: 500 };
     mockClient.query
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // advisory lock
       .mockResolvedValueOnce({
         rows: [
           {
@@ -116,6 +126,7 @@ describe('medicationEntryRepository.createEntry — nutrient snapshot', () => {
           },
         ],
       }) // medication lookup
+      .mockResolvedValueOnce({ rows: [] }) // nearby synced-dose lookup
       .mockResolvedValueOnce({
         rows: [{ id: entryId, nutrients_snapshot: nutrients }],
       }); // INSERT
@@ -145,12 +156,11 @@ describe('medicationEntryRepository — references must belong to the caller', (
   beforeEach(() => {
     mockClient = createMockDbClient();
     mockClient.query.mockReset();
-    vi.mocked(getClient).mockResolvedValue(mockClient);
-    // createEntry runs BEGIN, then locks the medication, before the lookup.
-    mockClient.query
-      .mockResolvedValue({ rows: [] })
-      .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: medicationId }] });
+    vi.mocked(getClient).mockResolvedValue({
+      ...mockClient,
+      query: withoutCoursesOrPacks(mockClient.query),
+    } as never);
+    mockClient.query.mockResolvedValue({ rows: [] });
   });
 
   afterEach(() => {
@@ -163,7 +173,10 @@ describe('medicationEntryRepository — references must belong to the caller', (
     );
 
   it("refuses an entry for a medication that is not the caller's, writing nothing", async () => {
-    mockClient.query.mockResolvedValueOnce({ rows: [] }); // medication lookup finds no row
+    mockClient.query
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // advisory lock
+      .mockResolvedValueOnce({ rows: [] }); // medication lookup finds no row
 
     await expect(
       medicationEntryRepository.createEntry(userId, {
@@ -179,19 +192,22 @@ describe('medicationEntryRepository — references must belong to the caller', (
   });
 
   it("refuses a schedule that is not one of the medication's", async () => {
-    mockClient.query.mockResolvedValueOnce({
-      rows: [
-        {
-          name: 'Ozempic',
-          display_name: 'Ozempic',
-          dose_amount: 0.5,
-          dose_unit: 'mg',
-          is_supplement: false,
-          nutrients: {},
-          schedule_found: null,
-        },
-      ],
-    });
+    mockClient.query
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // advisory lock
+      .mockResolvedValueOnce({
+        rows: [
+          {
+            name: 'Ozempic',
+            display_name: 'Ozempic',
+            dose_amount: 0.5,
+            dose_unit: 'mg',
+            is_supplement: false,
+            nutrients: {},
+            schedule_found: null,
+          },
+        ],
+      });
 
     await expect(
       medicationEntryRepository.createEntry(userId, {
@@ -205,6 +221,8 @@ describe('medicationEntryRepository — references must belong to the caller', (
 
   it('still logs an entry for the right medication and schedule', async () => {
     mockClient.query
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] }) // advisory lock
       .mockResolvedValueOnce({
         rows: [
           {
@@ -218,7 +236,10 @@ describe('medicationEntryRepository — references must belong to the caller', (
           },
         ],
       })
-      .mockResolvedValueOnce({ rows: [{ id: entryId }] });
+      .mockResolvedValueOnce({ rows: [] }) // no governing terminal decision
+      .mockResolvedValueOnce({ rows: [] }) // nearby synced-dose lookup
+      .mockResolvedValueOnce({ rows: [] }) // bare-slot replay: no stored row yet
+      .mockResolvedValueOnce({ rows: [{ id: entryId }] }); // INSERT
 
     const result = await medicationEntryRepository.createEntry(userId, {
       medication_id: medicationId,
@@ -242,6 +263,49 @@ describe('medicationEntryRepository — references must belong to the caller', (
       return { rowCount: 0, rows: [] };
     });
   };
+
+  it('keeps the consumed sample id when custom fields are replaced', async () => {
+    mockClient.query.mockResolvedValueOnce({ rows: [{ id: entryId }] }); // UPDATE
+
+    await medicationEntryRepository.updateEntry(userId, entryId, {
+      taken_at: '2026-12-13T09:00:00.000Z',
+      custom_fields: {},
+    });
+
+    const update = mockClient.query.mock.calls.find((c: unknown[]) =>
+      String(c[0]).includes('UPDATE medication_entries')
+    );
+    expect(update).toBeDefined();
+    expect(update![0]).toContain("custom_fields->>'consumed_source_id'");
+    expect(update![0]).toContain(
+      "jsonb_build_object('consumed_source_id', custom_fields->>'consumed_source_id')"
+    );
+  });
+
+  it.each([
+    ['custom fields', { custom_fields: {} }],
+    ['the time', { taken_at: '2026-12-13T09:00:00.000Z' }],
+    ['both', { taken_at: '2026-12-13T09:00:00.000Z', custom_fields: {} }],
+  ])(
+    'ends an assumed time only when the time changes (%s)',
+    async (_name, data) => {
+      mockClient.query.mockResolvedValueOnce({ rows: [{ id: entryId }] }); // UPDATE
+      await medicationEntryRepository.updateEntry(userId, entryId, data);
+      const sql = String(
+        mockClient.query.mock.calls.find((c: unknown[]) =>
+          String(c[0]).includes('UPDATE medication_entries')
+        )![0]
+      );
+      // One assignment: PostgreSQL refuses a column set twice.
+      expect(sql.match(/custom_fields = /g)).toHaveLength(1);
+      expect(sql.includes("- 'assumed_taken_at'")).toBe('taken_at' in data);
+      expect(
+        sql.includes(
+          "jsonb_build_object('assumed_taken_at', custom_fields->>'assumed_taken_at')"
+        )
+      ).toBe('custom_fields' in data);
+    }
+  );
 
   it('refuses to move an entry onto a schedule of another medication', async () => {
     mockUpdateLookups({ entryExists: true });

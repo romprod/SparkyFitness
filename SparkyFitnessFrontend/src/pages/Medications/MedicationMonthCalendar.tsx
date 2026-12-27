@@ -15,10 +15,12 @@ import {
   todayInZone,
   type DayLogStatus,
   type MedSubtype,
+  type SymptomEntryResponse,
 } from '@workspace/shared';
 import { usePreferences } from '@/contexts/PreferencesContext';
 import { useMedicationEntries } from '@/hooks/useMedications';
 import { useSymptomEntries } from '@/hooks/useSymptoms';
+import { useWebFeatures } from '@/hooks/Settings/useWebFeatures';
 import { useDailyHealthMetrics } from '@/hooks/useGenericHealth';
 import { useSleepEntriesQuery } from '@/hooks/CheckIn/useSleep';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -56,6 +58,8 @@ const GENERAL_SYMPTOM_COLOR = '#8b5cf6'; // violet-500
 
 /** Sentinel dropdown value meaning "aggregate across every medication". */
 const ALL_MEDS = '__all__';
+
+const NO_SYMPTOM_ENTRIES: SymptomEntryResponse[] = [];
 
 const DAY_STATUS_COLOR: Record<DayLogStatus, string> = {
   all_taken: COLOR_ALL_TAKEN,
@@ -191,10 +195,18 @@ export default function MedicationMonthCalendar({
     toDate: fetchTo,
     medicationId: activeMedId,
   });
-  const { data: symptomEntries = [] } = useSymptomEntries({
-    fromDate: fetchFrom,
-    toDate: fetchTo,
-  });
+  // The symptom dots belong to Symptoms: they leave only while it is turned
+  // off on purpose (Settings > Features), never while the choices load or for
+  // someone acting on the owner's behalf. A disabled read still returns what
+  // was cached, so the tally is emptied too.
+  const symptomsHidden = useWebFeatures().isExplicitlyOff('symptoms');
+  const { data: symptomEntries = [] } = useSymptomEntries(
+    { fromDate: fetchFrom, toDate: fetchTo },
+    { enabled: !symptomsHidden }
+  );
+  const shownSymptomEntries = symptomsHidden
+    ? NO_SYMPTOM_ENTRIES
+    : symptomEntries;
 
   // One range query each for the whole grid; a failed or loading one adds
   // nothing to the cells and never blocks the calendar. Workouts are only
@@ -220,11 +232,11 @@ export default function MedicationMonthCalendar({
   // Symptoms with no medication at all are genuinely general and always stay.
   const symptomsByDay = useMemo(
     () =>
-      tallySymptomsByDay(symptomEntries, {
+      tallySymptomsByDay(shownSymptomEntries, {
         medicationId: activeMedId,
         include: entryIsVisible,
       }),
-    [symptomEntries, activeMedId, entryIsVisible]
+    [shownSymptomEntries, activeMedId, entryIsVisible]
   );
 
   // Doses still to come, from each item's own schedule. Plans saved as versioned
@@ -279,7 +291,7 @@ export default function MedicationMonthCalendar({
   if (
     loggableMeds.length === 0 &&
     entries.length === 0 &&
-    symptomEntries.length === 0
+    shownSymptomEntries.length === 0
   ) {
     return (
       <Card>
@@ -324,14 +336,18 @@ export default function MedicationMonthCalendar({
       color: COLOR_PLANNED,
       dashed: true,
     },
-    {
-      label: t('medications.calendar.sideEffect', 'Side-effect symptom'),
-      color: SIDE_EFFECT_COLOR,
-    },
-    {
-      label: t('medications.calendar.generalSymptom', 'General symptom'),
-      color: GENERAL_SYMPTOM_COLOR,
-    },
+    ...(symptomsHidden
+      ? []
+      : [
+          {
+            label: t('medications.calendar.sideEffect', 'Side-effect symptom'),
+            color: SIDE_EFFECT_COLOR,
+          },
+          {
+            label: t('medications.calendar.generalSymptom', 'General symptom'),
+            color: GENERAL_SYMPTOM_COLOR,
+          },
+        ]),
   ];
 
   return (

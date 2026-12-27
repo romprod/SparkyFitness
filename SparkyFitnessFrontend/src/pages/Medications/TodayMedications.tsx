@@ -25,7 +25,9 @@ import {
   adherenceBar,
   adherenceTier,
   computeAdherence,
+  assignEntriesToDues,
   computeChecklistProgress,
+  dueSlotKey,
   entryMatchesDue,
   getDueDosesForDate,
   localDateTimeToUtc,
@@ -117,6 +119,9 @@ export interface DueDose {
 
 // Mass-based injectable doses are logged as injection entries (single source of truth with
 // the Cabinet), same rule as Glp1Coach. Oral GLP-1 meds stay on the adherence path.
+const isDoneStatus = (status: MedicationEntry['status'] | undefined) =>
+  status === 'taken' || status === 'skipped';
+
 const isStockInjectable = (med: Medication) =>
   med.type_id === 'injection' &&
   (med.is_glp1 || medicationDoseInMg(med, 1) !== null);
@@ -361,6 +366,21 @@ export default function TodayMedications({
     [entries, fulfilledEntries]
   );
 
+  // Each logged entry fills at most one slot, so one dose logged without a slot (API,
+  // MCP, Shortcuts) never completes every slot of a several-times-a-day medication.
+  // The first map holds the day's own rows, which can be edited; the second also counts
+  // course slots the server knows were completed on another day.
+  const entryBySlot = useMemo(
+    () => assignEntriesToDues(dueDoses, entries, timezone),
+    [dueDoses, entries, timezone]
+  );
+  const checklistBySlot = useMemo(
+    () => assignEntriesToDues(dueDoses, checklistEntries, timezone),
+    [dueDoses, checklistEntries, timezone]
+  );
+  const isDueLogged = (due: DueDose) =>
+    isDoneStatus(checklistBySlot.get(dueSlotKey(due))?.status);
+
   // A running plan is a schedule even when the medication has no old-style schedule rows, so a
   // plan-managed medication is not "as needed" on the days it simply is not due.
   const plannedMedicationIds = useMemo(
@@ -501,7 +521,7 @@ export default function TodayMedications({
           )}
           {!loadingMeds &&
             dues.map((due, idx) => {
-              const entry = entries.find((e) => entryMatchesDue(e, due));
+              const entry = entryBySlot.get(dueSlotKey(due));
               const fulfilment = fulfilledEntries.find((e) =>
                 entryMatchesDue(e, due)
               );
@@ -826,8 +846,8 @@ export default function TodayMedications({
   );
 
   const { completed: completedDosesCount, pct: progressPercentage } = useMemo(
-    () => computeChecklistProgress(dueDoses, checklistEntries),
-    [dueDoses, checklistEntries]
+    () => computeChecklistProgress(dueDoses, checklistEntries, timezone),
+    [dueDoses, checklistEntries, timezone]
   );
 
   // True 14-day adherence: evaluate each day's scheduled doses vs. what was taken.
@@ -849,15 +869,10 @@ export default function TodayMedications({
       dueDoses.find((d) => {
         if (!d.medication.is_glp1) return false;
         // Check if already logged on the selected date to hide the due banner once taken/skipped
-        const isLogged = checklistEntries.some(
-          (e) =>
-            entryMatchesDue(e, d) &&
-            (e.status === 'taken' || e.status === 'skipped')
-        );
-        return !isLogged;
+        return !isDoneStatus(checklistBySlot.get(dueSlotKey(d))?.status);
       }) ?? null
     );
-  }, [dueDoses, checklistEntries]);
+  }, [dueDoses, checklistBySlot]);
 
   // Wall-clock time on the selected day, so a dose on a clock-change day is not
   // stored an hour off.
@@ -909,8 +924,7 @@ export default function TodayMedications({
         : [];
     });
     const fulfilled = courseData?.fulfilled_slots ?? [];
-    const isDone = (e: MedicationEntry) =>
-      e.status === 'taken' || e.status === 'skipped';
+    const plainBySlot = assignEntriesToDues(plain, yesterdayEntries, timezone);
     const handled = (due: DueDose) => {
       if (due.schedule.course_revision_id) {
         if (
@@ -923,9 +937,11 @@ export default function TodayMedications({
           )
         )
           return true;
-        return recentEntries.some((e) => entryMatchesDue(e, due) && isDone(e));
+        return recentEntries.some(
+          (e) => entryMatchesDue(e, due) && isDoneStatus(e.status)
+        );
       }
-      return yesterdayEntries.some((e) => entryMatchesDue(e, due) && isDone(e));
+      return isDoneStatus(plainBySlot.get(dueSlotKey(due))?.status);
     };
     return [...plain, ...managed].filter((due) => !handled(due));
   }, [
@@ -951,13 +967,6 @@ export default function TodayMedications({
       ? `${shown} ${t('medications.fromYesterday.more', '+{{count}} more', { count: more })}`
       : shown;
   })();
-
-  const isDueLogged = (due: DueDose) =>
-    checklistEntries.some(
-      (e) =>
-        entryMatchesDue(e, due) &&
-        (e.status === 'taken' || e.status === 'skipped')
-    );
 
   // A stack logs a dose only when nothing more has to be asked: no managed course
   // confirmation and no injectable that needs a site and vial.
@@ -1406,11 +1415,7 @@ export default function TodayMedications({
                 </p>
               </div>
             </div>
-            {!checklistEntries.some(
-              (e) =>
-                entryMatchesDue(e, nextGlpDue) &&
-                (e.status === 'taken' || e.status === 'skipped')
-            ) && (
+            {!isDueLogged(nextGlpDue) && (
               <Button
                 size="sm"
                 className="bg-blue-600 text-white hover:bg-blue-700"

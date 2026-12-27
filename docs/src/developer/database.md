@@ -1,7 +1,5 @@
 # Database Schema & Migrations
 
-*Last updated: 2026-11-17*
-
 This document covers the database structure, schema design, and migration process for SparkyFitness.
 
 **Note:**
@@ -102,6 +100,7 @@ These tables are managed by Better Auth and are not exposed through family shari
 | `food_variants`                  | Serving size options for foods                                         |
 | `food_entries`                   | Logged meals/calories for the day                                      |
 | `food_entry_meals`               | Meal details associated with logged entries                            |
+| `meal_copy_operations`           | Completed meal copy request IDs for safe retries                       |
 | `meals`                          | Custom meal templates                                                  |
 | `meal_foods`                     | Ingredients assigned to meals                                          |
 | `meal_types`                     | Custom meal type definitions (breakfast, lunch, etc.)                  |
@@ -112,10 +111,10 @@ These tables are managed by Better Auth and are not exposed through family shari
 
 ### Recipe Ingredient Imports (Tier 1: Owner-Only)
 
-| Table | Purpose |
-| --- | --- |
-| `recipe_imports` | Mealie source provenance, reviewed mappings, meal fingerprint and explicit nutrition sync status for an ordinary reusable meal. The private source JSON optionally stores a versioned content/nutrition baseline; it is excluded from the strict public source DTO. Legacy rows retain full-source fingerprint checks. |
-| `recipe_food_mappings` | Confirmed food mappings reused against current quantities only for unique, unchanged source preparation contexts. Ambiguous repeated contexts require individual review. |
+| Table                  | Purpose                                                                                                                                                                                                                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `recipe_imports`       | Mealie source provenance, reviewed mappings, meal fingerprint and explicit nutrition sync status for an ordinary reusable meal. The private source JSON optionally stores a versioned content/nutrition baseline; it is excluded from the strict public source DTO. Legacy rows retain full-source fingerprint checks. |
+| `recipe_food_mappings` | Confirmed food mappings reused against current quantities only for unique, unchanged source preparation contexts. Ambiguous repeated contexts require individual review.                                                                                                                                               |
 
 ### Exercise & Workouts (Tier 1/2/3: Owner-Only, Owner-Write, or Delegate-Read/Write)
 
@@ -127,7 +126,11 @@ These tables are managed by Better Auth and are not exposed through family shari
 | `exercise_entry_sets`               | Reps, weights, and sets completed                                                                                                                  |
 | `exercise_entry_activity_details`   | Heart rate, distance, activity data                                                                                                                |
 | `shoes`                             | Running-shoe inventory with retirement mileage; linked from `exercise_entries.shoe_id`                                                             |
+| `shopping_list_items`               | A person's shopping list, one line per thing to buy, merged by food or name and unit (owner-only)                                                  |
+| `bikes`                             | Bike inventory with distance and moving time from linked rides; linked from `exercise_entries.bike_id`                                             |
+| `bike_components`                   | Per-bike components with install date, expected life and wear; replaced parts stay as retired history                                              |
 | `plate_inventories`                 | Bars and plates a person owns, for the plate calculator (one row per user)                                                                         |
+| `gym_machines`                      | Gym machines with number and settings; linked from `workout_preset_exercises.machine_id`                                                           |
 | `action_tags`                       | NFC tags: a random tag code plus the saved action a tap runs (owner-only)                                                                          |
 | `exercise_entry_laps`               | Lap split intervals for workouts                                                                                                                   |
 | `exercise_entry_hr_zones`           | Heart-rate time-in-zone splits per workout                                                                                                         |
@@ -143,28 +146,32 @@ These tables are managed by Better Auth and are not exposed through family shari
 
 ### Measurements & Health (Tier 1/3: Owner-Only or Delegate-Write)
 
-| Table                     | Purpose                                                                                                                                                                                |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `check_in_measurements`   | Weight, body composition, BMR, circumference measurements, and resting heart rate                                                                                                      |
-| `check_in_photos`         | Progress photos                                                                                                                                                                        |
-| `custom_measurements`     | User-defined custom measurement types                                                                                                                                                  |
-| `custom_categories`       | User-defined measurement categories                                                                                                                                                    |
-| `water_intake`            | Total water logged for the day                                                                                                                                                         |
-| `water_intake_entries`    | Individual logged water cups                                                                                                                                                           |
-| `water_containers`        | Configured container sizes                                                                                                                                                             |
-| `sleep_entries`           | Sleep logs (bedtime, wake time)                                                                                                                                                        |
-| `sleep_entry_stages`      | Sleep stage breakdowns (REM, Deep, Light)                                                                                                                                              |
-| `sleep_need_calculations` | AI sleep need calculations                                                                                                                                                             |
-| `daily_sleep_need`        | Sleep goals calculated for the day                                                                                                                                                     |
-| `health_metric_samples`   | Intraday wearable telemetry — heart rate, HRV, respiration, SpO2, stress, body battery, skin temperature. One JSONB-bucketed row per user/metric/day/provider (not one row per sample) |
-| `vitals_entries`          | Blood pressure, blood glucose, temperature, and pulse logs                                                                                                                             |
-| `daily_health_metrics`    | Daily automated wearable summary, scores, and source-timed total calories                                                                                                              |
+| Table                       | Purpose                                                                                                                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check_in_measurements`     | Weight, body composition, BMR, circumference measurements, and resting heart rate                                                                                                                                                                                    |
+| `check_in_photos`           | Progress photos                                                                                                                                                                                                                                                      |
+| `custom_measurements`       | User-defined custom measurement types                                                                                                                                                                                                                                |
+| `custom_categories`         | User-defined measurement categories. A yes/no category can be a routine (`is_routine` plus schedule, group, notes and reminder columns)                                                                                                                              |
+| `water_intake`              | Total water logged for the day                                                                                                                                                                                                                                       |
+| `water_intake_entries`      | Individual logged water cups                                                                                                                                                                                                                                         |
+| `water_containers`          | Configured container sizes                                                                                                                                                                                                                                           |
+| `daily_completeness_status` | Explicit per-day confirmations for Food, Drinks, Medication and Supplements (`complete`, `complete_none`, `partial`); unconfirmed days are derived from logged entries                                                                                               |
+| `journal_entries`           | Owner-only journal notes with a title, entry time, Markdown text, entry type (standard keys `reflection`, `fitness`, `nutrition`, `wellness`, `general` or a custom name), tags and draft flag, never shared with family delegates and separate from symptom entries |
+| `journal_entry_photos`      | Owner-only private pictures placed inside journal notes (file path and saved display size)                                                                                                                                                                           |
+| `journal_user_settings`     | Owner-only journal settings: custom reflection prompts (`journal_prompts`, null uses the built-in defaults) for the Journal editor; never shared or delegated                                                                                                        |
+| `sleep_entries`             | Sleep logs (bedtime, wake time). `sleep_score` is only what a device reported; `sparky_sleep_score` is Sparky's own score for every night                                                                                                                            |
+| `sleep_entry_stages`        | Sleep stage breakdowns (REM, Deep, Light)                                                                                                                                                                                                                            |
+| `sleep_need_calculations`   | AI sleep need calculations                                                                                                                                                                                                                                           |
+| `daily_sleep_need`          | Sleep goals calculated for the day                                                                                                                                                                                                                                   |
+| `health_metric_samples`     | Intraday wearable telemetry — heart rate, HRV, respiration, SpO2, stress, body battery, skin temperature, blood glucose, steps per interval. One JSONB-bucketed row per user/metric/day/provider (not one row per sample)                                            |
+| `vitals_entries`            | Blood pressure, blood glucose, temperature, and pulse logs                                                                                                                                                                                                           |
+| `daily_health_metrics`      | Daily automated wearable summary, scores, and source-timed total calories                                                                                                                                                                                            |
 
 ### Fasting, Mood, Medications, & Symptoms (Tier 1/3: Owner-Only or Delegate-Write)
 
 | Table                                     | Purpose                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fasting_logs`                            | Fasting timeline logs (start/end fast)                                                                                                                                                                                                                                                                                     |
+| `fasting_logs`                            | Fasting timeline logs (start/end fast, plus optional outcome, reasons, difficulty and note)                                                                                                                                                                                                                                |
 | `user_fasting_preferences`                | Intermittent fasting targets, auto-calculation config, and alert timing                                                                                                                                                                                                                                                    |
 | `mood_entries`                            | Logged mood check-ins, several per day: optional mood, energy and focus ratings, tags and journal notes, with a timestamp and a `source` (`manual`, `garmin` or `import`)                                                                                                                                                  |
 | `mindfulness_sessions`                    | Logged mindfulness, meditation, and breathwork sessions                                                                                                                                                                                                                                                                    |
@@ -172,6 +179,7 @@ These tables are managed by Better Auth and are not exposed through family shari
 | `lab_markers`                             | A user's own lab markers with optional default reference range (built-in markers are defined in `@workspace/shared`)                                                                                                                                                                                                       |
 | `lab_results`                             | Lab results with their own unit and reference range, for built-in or custom markers                                                                                                                                                                                                                                        |
 | `lab_reports`                             | One explicit imported or manually entered panel with origin, collection date, lab name and notes; results link by `report_id`. Report files are not stored; `client_request_id` makes retried saves idempotent                                                                                                             |
+| `immunizations`                           | One vaccine a person has had (name, date, dose, lot, administered by, optional next-due date)                                                                                                                                                                                                                              |
 | `user_custom_moods`                       | User-defined mood tags (icon/color)                                                                                                                                                                                                                                                                                        |
 | `medications`                             | Custom medication inventory lists                                                                                                                                                                                                                                                                                          |
 | `medication_schedules`                    | Reminders and schedules for medications                                                                                                                                                                                                                                                                                    |
@@ -223,90 +231,104 @@ These tables are managed by Better Auth and are not exposed through family shari
 | `symptom_free_days`                       | Explicit "no symptoms today" markers                                                                                                                                                                                                                                                                                       |
 
 ### Challenges (Tier 2: Member-Read, Server-Write)
+
 Written only by the server (owner pool) after `services/challengeService.ts` has checked membership or the host role; members read them through `is_challenge_member(challenge_id)`. Family delegation never applies.
 
-| Table | Purpose |
-|-------|---------|
-| `challenges` | A challenge: host, name, `rules` JSONB (the shared versioned `challengeRulesSchema`), start and end dates, the time zone that decides when a period is over, member limit, late joining, the sha256 of the current invite code and its expiry, and `frozen_period_starts` (the periods already frozen, kept here so an account deletion never reopens one) |
-| `challenge_members` | Who is in a challenge (`host` or `member`), the display name other members see, the personal goal type and `share_routes` (off by default). Leaving deletes the row and, by cascade, the member's scores, cards and queued days |
-| `challenge_daily_scores` | One member's computed value for one day (points parts, minutes, steps, workouts, and a `detail` breakdown); read by standings |
-| `challenge_activity_cards` | The per-workout summary members see (type, name, minutes, distance in metres, pace, heart rate, points); deleted with the workout |
-| `challenge_results` | A finished period frozen once its 48 h late-sync window has passed, one row per member; never rewritten; removed with the member's account |
-| `challenge_rule_changes` | Every rules change with the day it takes effect (the challenge start, or the next period once running), visible to all members |
-| `challenge_score_queue` | Member-days waiting to be scored again, filled by the `queue_challenge_scores` triggers (workouts, sets checked off, sessions finished, steps), rules changes and the nightly catch-up; drained by the score job. Deny-all to the app role |
+| Table                      | Purpose                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `challenges`               | A challenge: host, name, `rules` JSONB (the shared versioned `challengeRulesSchema`), start and end dates, the time zone that decides when a period is over, member limit, late joining, the sha256 of the current invite code and its expiry, and `frozen_period_starts` (the periods already frozen, kept here so an account deletion never reopens one) |
+| `challenge_members`        | Who is in a challenge (`host` or `member`), the display name other members see, the personal goal type and `share_routes` (off by default). Leaving deletes the row and, by cascade, the member's scores, cards and queued days                                                                                                                            |
+| `challenge_daily_scores`   | One member's computed value for one day (points parts, minutes, steps, workouts, and a `detail` breakdown); read by standings                                                                                                                                                                                                                              |
+| `challenge_activity_cards` | The per-workout summary members see (type, name, minutes, distance in metres, pace, heart rate, points); deleted with the workout                                                                                                                                                                                                                          |
+| `challenge_results`        | A finished period frozen once its 48 h late-sync window has passed, one row per member; never rewritten; removed with the member's account                                                                                                                                                                                                                 |
+| `challenge_rule_changes`   | Every rules change with the day it takes effect (the challenge start, or the next period once running), visible to all members                                                                                                                                                                                                                             |
+| `challenge_score_queue`    | Member-days waiting to be scored again, filled by the `queue_challenge_scores` triggers (workouts, sets checked off, sessions finished, steps), rules changes and the nightly catch-up; drained by the score job. Deny-all to the app role                                                                                                                 |
 
 ### Cycle & Pregnancy (Tier 1: Owner-Only)
-| Table | Purpose |
-|-------|---------|
-| `cycles` | Menstrual cycle history records |
-| `cycle_settings` | Cycle hub settings (mode, parameters) |
-| `cycle_daily_entries` | Per-day cycle logs (flow, BBT, mood, etc.) |
-| `cycle_test_entries` | Ovulation and pregnancy test logs |
-| `pregnancies` | Pregnancy records (due date, status) |
-| `run_programs` | A person's run program, their place in it, its Diary schedule, goal date, adjustments to it and which diary entries its workouts were done as |
-| `run_goals` | A person's weekly running distance target and the race they are counting down to |
-| `intervals_nutrition_pushes` | The daily nutrition totals (kcal, protein, carbohydrates, fat) last accepted by Intervals.icu for each day, one row per user per day, so pushing and removal only touch values SparkyFitness wrote |
-| `custom_run_programs` | A person's own run or walk plans: a name, the activity and an ordered list of workouts, each a list of timed steps. Starting one copies it into `run_programs` |
-| `fitness_tests` | A person's running fitness tests (5K time trial, 30-minute run, Cooper test): measurements, whether it was run outdoors or on a treadmill (and the incline), result, the training paces derived from them and the recorded activity it was run as |
-| `routes` | A person's saved routes: name, activity, source (drawn, GPX, activity), distance, elevation gain, a simplified track of points and optional turn cues |
-| `pregnancy_kick_sessions` | Fetal kick-counter sessions |
-| `pregnancy_contractions` | Contraction timer logs |
-| `pregnancy_photos` | Bump photo journal |
-| `pregnancy_checklist_state` | Weekly pregnancy checklist completion |
-| `health_appointments` | Prenatal and other health appointments |
+
+| Table                        | Purpose                                                                                                                                                                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cycles`                     | Menstrual cycle history records                                                                                                                                                                                                                   |
+| `cycle_settings`             | Cycle hub settings (mode, parameters)                                                                                                                                                                                                             |
+| `cycle_daily_entries`        | Per-day cycle logs (flow, BBT, mood, etc.)                                                                                                                                                                                                        |
+| `cycle_test_entries`         | Ovulation and pregnancy test logs                                                                                                                                                                                                                 |
+| `pregnancies`                | Pregnancy records (due date, status)                                                                                                                                                                                                              |
+| `run_programs`               | A person's run program, their place in it, its Diary schedule, goal date, adjustments to it and which diary entries its workouts were done as                                                                                                     |
+| `run_goals`                  | A person's weekly running distance target and the race they are counting down to                                                                                                                                                                  |
+| `garmin_water_pushes`        | How much water this app has added to Garmin Connect's hydration total for each day, one row per user per day, so only the change is sent and the Garmin sync can take it back off Garmin's total                                                  |
+| `garmin_weight_pushes`       | The weight and body fat last sent to Garmin Connect for each day, one row per user per day, so a weigh-in is sent once and a changed value is sent again                                                                                          |
+| `intervals_nutrition_pushes` | The daily nutrition totals (kcal, protein, carbohydrates, fat) last accepted by Intervals.icu for each day, one row per user per day, so pushing and removal only touch values SparkyFitness wrote                                                |
+| `custom_run_programs`        | A person's own run or walk plans: a name, the activity and an ordered list of workouts, each a list of timed steps. Starting one copies it into `run_programs`                                                                                    |
+| `fitness_tests`              | A person's running fitness tests (5K time trial, 30-minute run, Cooper test): measurements, whether it was run outdoors or on a treadmill (and the incline), result, the training paces derived from them and the recorded activity it was run as |
+| `routes`                     | A person's saved routes: name, activity, source (drawn, GPX, activity), distance, elevation gain, a simplified track of points and optional turn cues                                                                                             |
+| `pregnancy_kick_sessions`    | Fetal kick-counter sessions                                                                                                                                                                                                                       |
+| `pregnancy_contractions`     | Contraction timer logs                                                                                                                                                                                                                            |
+| `pregnancy_photos`           | Bump photo journal                                                                                                                                                                                                                                |
+| `pregnancy_checklist_state`  | Weekly pregnancy checklist completion                                                                                                                                                                                                             |
+| `health_appointments`        | Prenatal and other health appointments                                                                                                                                                                                                            |
 
 ### User Preferences & Settings (Tier 2: Owner-Only Write, Delegate-Read)
-| Table | Purpose |
-|-------|---------|
-| `profiles` | User full name, height, display metrics |
-| `user_preferences` | Unit, formatting, chart display, heart rate zone and optional feature (`feature_choices`, per platform) preferences |
-| `user_nutrient_display_preferences` | Nutrient column display preferences |
-| `user_meal_visibilities` | Visibility settings for meals |
-| `user_goals` | Active daily calorie/macro goals |
-| `user_custom_nutrients` | Custom nutrient definitions |
-| `user_nutrient_goal_preferences` | Per-user minimum/maximum/target goal direction override per nutrient (predefined or custom) |
-| `user_water_containers` | Configured container sizes |
-| `user_calorie_rule_history` | Calorie settings in force from each change on, so past days keep their target |
-| `user_dashboard_layouts` | Rearranged dashboard widget positions, and the main web tabs a person hid (`page_key` `web-tabs`) |
-| `user_medication_display_preferences` | GLP-1/Medication display preferences |
-| `user_mood_display_preferences` | Mood picker visibility settings |
-| `user_cycle_display_preferences` | Cycle dashboard tile visibility |
-| `user_allergen_preferences` | Allergen preferences |
-| `user_ignored_updates` | Records of skipped release updates |
+
+| Table                                 | Purpose                                                                                                                                                                                                               |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `profiles`                            | User full name, height, display metrics                                                                                                                                                                               |
+| `user_preferences`                    | Unit, formatting, chart display, heart rate zone, weight trend smoothing (`weight_trend_smoothing`, `weight_trend_ema_alpha`, display only), optional feature (`feature_choices`, per platform) preferences           |
+| `user_nutrient_display_preferences`   | Nutrient column display preferences                                                                                                                                                                                   |
+| `user_meal_visibilities`              | Visibility settings for meals                                                                                                                                                                                         |
+| `user_goals`                          | Active daily calorie/macro goals                                                                                                                                                                                      |
+| `user_custom_nutrients`               | Custom nutrient definitions                                                                                                                                                                                           |
+| `user_nutrient_goal_preferences`      | Per-user minimum/maximum/target goal direction override per nutrient (predefined or custom)                                                                                                                           |
+| `user_water_containers`               | Configured container sizes                                                                                                                                                                                            |
+| `custom_reports`                      | A person's saved Custom reports (Reports > Custom, web): a name and a validated JSON config of up to six metric or formula series, chart options and bucket. Owner-only, up to 50 per person, names unique per person |
+| `lab_report_scan_jobs`                | A lab report scan running or finished on the server while the app polls it (#3954): status, the reviewable result or the error. Owner-only; the result is deleted once read and every row expires after an hour       |
+| `food_source_sync_jobs`               | Bulk "Sync from source" job for one person: chosen options, progress counts and final status. Owner-only; finished jobs are swept after 7 days                                                                        |
+| `food_source_sync_job_items`          | One food inside a `food_source_sync_jobs` job: snapshot name, claim state, outcome and skip/fail reason. Owner-only; deleted with the job                                                                             |
+| `user_calorie_rule_history`           | Calorie settings in force from each change on, so past days keep their target                                                                                                                                         |
+| `user_dashboard_layouts`              | Rearranged dashboard widget positions, and the main web tabs a person hid (`page_key` `web-tabs`)                                                                                                                     |
+| `user_medication_display_preferences` | GLP-1/Medication display preferences                                                                                                                                                                                  |
+| `user_mood_display_preferences`       | Mood picker visibility settings                                                                                                                                                                                       |
+| `user_cycle_display_preferences`      | Cycle dashboard tile visibility                                                                                                                                                                                       |
+| `user_allergen_preferences`           | Allergen preferences                                                                                                                                                                                                  |
+| `user_ignored_updates`                | Records of skipped release updates                                                                                                                                                                                    |
 
 ### AI & Chat (Tier 1: Owner-Only)
-| Table | Purpose |
-|-------|---------|
-| `sparky_chat_history` | AI Assistant chat messages and history |
-| `coach_profile` | AI coaches: shared "About me", check-in times, daily message limit, pause |
-| `user_coaches` | AI coaches a person switched on or created, with rule changes and settings |
-| `coach_nudges` | Messages AI coaches sent, why, and whether they were read |
-| `food_assistant_preferences` | Explicit lasting food preferences, independently editable and forgettable |
-| `food_assistant_tasks`       | Versioned food tasks, recoverable recipe ingredients and source evidence  |
-| `food_assistant_operations`  | Idempotent task operations and before/after checkpoints                   |
-| `ai_service_settings`        | User-defined custom assistant configurations                              |
+
+| Table                        | Purpose                                                                    |
+| ---------------------------- | -------------------------------------------------------------------------- |
+| `sparky_chat_history`        | AI Assistant chat messages and history                                     |
+| `coach_profile`              | AI coaches: shared "About me", check-in times, daily message limit, pause  |
+| `user_coaches`               | AI coaches a person switched on or created, with rule changes and settings |
+| `coach_nudges`               | Messages AI coaches sent, why, and whether they were read                  |
+| `food_assistant_preferences` | Explicit lasting food preferences, independently editable and forgettable  |
+| `food_assistant_tasks`       | Versioned food tasks, recoverable recipe ingredients and source evidence   |
+| `food_assistant_operations`  | Idempotent task operations and before/after checkpoints                    |
+| `ai_service_settings`        | User-defined custom assistant configurations                               |
 
 ### Admin & System (Tier 1: Admin-Only or Public)
-| Table | Purpose |
-|-------|---------|
-| `global_settings` | Application feature flags and config (including `enable_challenges`, the Challenges switch, on by default) |
-| `sso_provider` | Active Single Sign-On providers |
-| `oidc_providers` | OpenID Connect integration settings |
-| `external_provider_types` | Search provider configurations (FatSecret, USDA, Canadian Nutrient File, Livsmedelsverket) |
-| `external_data_providers` | Configured API integration credentials, including personal or global Open Food Facts accounts |
-| `openfoodfacts_product_read_rate_limit` | Singleton lease and cooldown coordinating Open Food Facts product reads across server instances |
-| `openfoodfacts_sync_queue` | Dormant revision-aware automatic upload state and retained history; unused by manual contributions |
-| `rate_limit` | Sign-in rate limit counters shared across server instances |
-| `system.rate_limit_windows` | Per-address limits of the server's own routes (`middleware/ipRateLimit.ts`) shared across server instances |
-| `system.scheduled_jobs` | The latest tick of each scheduled job and the server instance that ran it (`services/scheduledJobs.ts`), so each tick runs on one instance |
-| `system.bulk_imports` | Progress of the latest Canadian Nutrient File and Livsmedelsverket import per user (`services/bulkImports.ts`), so any server instance reports it |
-| `system.rls_policy_state` | The last `rls_policies.sql` apply (`utils/applyRlsPolicies.ts`), so startup skips an unchanged one |
-| `medication_types` | Medication categories lookup |
-| `medication_route_types` | Medication administration routes lookup |
-| `medication_schedule_types` | Medication scheduling frequencies lookup |
-| `admin_activity_logs` | Admin action audits |
-| `day_classification_cache` | Daily summary caching logs |
-| `system.web_push_vapid` | The server's Web Push (VAPID) key pair, created on first use; the private key is encrypted with the API encryption key |
+
+| Table                                   | Purpose                                                                                                                                                                                                                                  |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `global_settings`                       | Application feature flags and config (including `enable_challenges`, the Challenges switch, on by default)                                                                                                                               |
+| `custom_food_source_config`             | Singleton admin-configured HTTP/JSON food search source (URL template, method, encrypted headers, dot-path response mapping); secrets are masked in API responses                                                                        |
+| `sso_provider`                          | Active Single Sign-On providers                                                                                                                                                                                                          |
+| `oidc_providers`                        | OpenID Connect integration settings                                                                                                                                                                                                      |
+| `external_provider_types`               | Search provider configurations (FatSecret, USDA, Canadian Nutrient File, Livsmedelsverket)                                                                                                                                               |
+| `external_data_providers`               | Configured API integration credentials, including personal or global Open Food Facts accounts                                                                                                                                            |
+| `openfoodfacts_product_read_rate_limit` | Singleton lease and cooldown coordinating Open Food Facts product reads across server instances                                                                                                                                          |
+| `openfoodfacts_sync_queue`              | Dormant revision-aware automatic upload state and retained history; unused by manual contributions                                                                                                                                       |
+| `rate_limit`                            | Sign-in rate limit counters shared across server instances                                                                                                                                                                               |
+| `system.rate_limit_windows`             | Per-address limits of the server's own routes (`middleware/ipRateLimit.ts`) shared across server instances                                                                                                                               |
+| `system.scheduled_jobs`                 | The latest tick of each scheduled job and the server instance that ran it (`services/scheduledJobs.ts`), so each tick runs on one instance                                                                                               |
+| `system.bulk_imports`                   | Progress of the latest Canadian Nutrient File and Livsmedelsverket import per user (`services/bulkImports.ts`), so any server instance reports it                                                                                        |
+| `system.food_catalog_sources`           | One row per mass-imported food database (BLS first, #3478): active release version, languages, nutrient dictionary and standard-column mapping                                                                                           |
+| `system.food_catalog_items`             | The foods of each catalog release, nutrients as published per 100 g/ml (`models/foodCatalogRepository.ts`); searched like an API provider, not bulk-copied into user libraries (saving one food from a search works as for any provider) |
+| `system.rls_policy_state`               | The last `rls_policies.sql` apply (`utils/applyRlsPolicies.ts`), so startup skips an unchanged one                                                                                                                                       |
+| `medication_types`                      | Medication categories lookup                                                                                                                                                                                                             |
+| `medication_route_types`                | Medication administration routes lookup                                                                                                                                                                                                  |
+| `medication_schedule_types`             | Medication scheduling frequencies lookup                                                                                                                                                                                                 |
+| `admin_activity_logs`                   | Admin action audits                                                                                                                                                                                                                      |
+| `day_classification_cache`              | Daily summary caching logs                                                                                                                                                                                                               |
+| `system.web_push_vapid`                 | The server's Web Push (VAPID) key pair, created on first use; the private key is encrypted with the API encryption key                                                                                                                   |
 
 ### Internal & Shared (Tier 2: Owner-Only or System)
 

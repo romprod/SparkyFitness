@@ -15,6 +15,8 @@ export interface DiaryWidget {
   render: () => ReactNode;
   /** Drop the frame outside edit mode (meal cards form one timeline). */
   seamless?: boolean;
+  /** With `seamless`, whether to draw the timeline rail (default true). */
+  rail?: boolean;
 }
 
 interface DiaryWidgetGridProps {
@@ -23,6 +25,10 @@ interface DiaryWidgetGridProps {
 }
 
 const PAGE_KEY = 'diary';
+
+// Shown in the default and reset layout, but not added to a layout a person
+// saved before the widget existed.
+const HIDDEN_BY_DEFAULT = ['weight'];
 
 const CHART_PLACEMENT = { key: 'glp1', after: 'caffeine' };
 const diaryDefaultLayouts = (widgetKeys: string[]): DashboardLayouts => {
@@ -54,6 +60,7 @@ const DiaryWidgetGrid = ({
     missingWidgetPlacement={CHART_PLACEMENT}
     widgets={widgets}
     generateDefaultLayouts={diaryDefaultLayouts}
+    hiddenByDefault={HIDDEN_BY_DEFAULT}
     toolbarContainer={toolbarContainer}
   />
 );

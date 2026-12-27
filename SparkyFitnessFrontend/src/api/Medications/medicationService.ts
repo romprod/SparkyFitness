@@ -23,6 +23,7 @@ import type {
   UpdateMedicationEntryInput,
   ListMedicationEntriesOptions,
 } from '@/types/medications';
+import type { UpdateMedicationStockInput } from '@workspace/shared';
 
 // --- Medications -----------------------------------------------------------
 
@@ -41,6 +42,12 @@ export const updateMedication = (
   body: Partial<Medication>
 ): Promise<Medication> =>
   apiCall(`/v2/medications/${id}`, { method: 'PUT', body });
+
+export const updateMedicationStock = (
+  id: string,
+  body: UpdateMedicationStockInput
+): Promise<Medication> =>
+  apiCall(`/v2/medications/${id}/stock`, { method: 'PUT', body });
 
 export const deleteMedication = (
   id: string,

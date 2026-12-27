@@ -134,10 +134,7 @@ export default function SyringeSettingsScreen({
     </View>
   );
   return (
-    <View
-      className="flex-1 bg-background"
-      style={native ? undefined : { paddingTop: insets.top }}
-    >
+    <View className="flex-1 bg-background">
       {header}
       <KeyboardAwareScrollView
         contentContainerStyle={{

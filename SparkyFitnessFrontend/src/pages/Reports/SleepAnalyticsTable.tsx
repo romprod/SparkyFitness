@@ -1,6 +1,7 @@
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { SLEEP_STAGE_COLORS } from '@/types';
+import { sleepScoreOf } from '@workspace/shared';
 import {
   Table,
   TableBody,
@@ -128,8 +129,7 @@ const SleepAnalyticsTable = ({
                 insightKey = 'sleepAnalyticsTable.highDebt';
                 insightDefault = 'High Debt';
               } else if (
-                sleepEntry.sleep_score &&
-                sleepEntry.sleep_score > GOOD_SLEEP_SCORE_THRESHOLD
+                (sleepScoreOf(sleepEntry) ?? 0) > GOOD_SLEEP_SCORE_THRESHOLD
               ) {
                 insightKey = 'sleepAnalyticsTable.goodSleep';
                 insightDefault = 'Good Sleep';
@@ -205,7 +205,9 @@ const SleepAnalyticsTable = ({
                       }
                     )}
                     <TableCell>
-                      {sleepAnalyticsData.sleepScore.toFixed(0)}
+                      {sleepAnalyticsData.sleepScore > 0
+                        ? sleepAnalyticsData.sleepScore.toFixed(0)
+                        : '–'}
                     </TableCell>
                     <TableCell>
                       {sleepAnalyticsData.sleepEfficiency.toFixed(1)}%

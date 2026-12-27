@@ -199,7 +199,7 @@ describe.runIf(process.env.MEDICATION_PACKS_INTEGRATION === '1')(
       const open = (await newPack({ status: 'in_use' }))!;
       const entry = await log();
       const listed = await entries.listEntriesWithInjections(owner, {});
-      const found = listed.find((row) => row.id === entry.id);
+      const found = listed.find((row: { id: string }) => row.id === entry.id);
       expect(found).toMatchObject({
         pack_id: open,
         pack_units_deducted: '2.000',
