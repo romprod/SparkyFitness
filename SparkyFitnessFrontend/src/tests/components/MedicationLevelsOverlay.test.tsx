@@ -132,7 +132,17 @@ jest.mock('@/hooks/Medications/useMedicationBlends', () => ({
 }));
 let mockInjections: Record<string, unknown[] | undefined> = {};
 const mockInjectionHook = jest.fn();
+let mockAllMedications: unknown[] | undefined;
+let mockAllLoading = false;
+const mockAllHook = jest.fn();
 jest.mock('@/hooks/useMedications', () => ({
+  useMedications: (opts: unknown, options: { enabled: boolean }) => {
+    mockAllHook(opts, options);
+    return {
+      data: options.enabled ? mockAllMedications : undefined,
+      isLoading: options.enabled && mockAllLoading,
+    };
+  },
   useMedicationInjectionsFor: (ids: string[]) => {
     mockInjectionHook(ids);
     return { data: mockInjections, isPending: false };
@@ -537,6 +547,72 @@ describe('a blend', () => {
       med('ghk', 'GHK-Cu', { custom_fields: half(4), is_active: false }),
     ]);
     expect(keys()).toEqual(new Set(['ghk_taken', 'ghk_ahead']));
+  });
+
+  describe('with an ingredient the page leaves out because it is stopped', () => {
+    const stopped = med('bpc', 'BPC-157', {
+      custom_fields: half(0.5),
+      is_active: false,
+    });
+    beforeEach(() => {
+      mockBlends = [composition()];
+      mockInjections = { klow: [injection(-3, 0.8)] };
+      mockAllMedications = [klow, ghk, stopped];
+      mockAllLoading = false;
+    });
+    afterEach(() => {
+      mockAllMedications = undefined;
+      mockAllLoading = false;
+    });
+
+    it('draws it from its saved half-life and does not ask for one', () => {
+      renderCard([klow, ghk]);
+      expect(mockAllHook).toHaveBeenLastCalledWith(
+        { activeOnly: false },
+        { enabled: true }
+      );
+      expect(keys()).toEqual(
+        new Set(['ghk_taken', 'ghk_ahead', 'bpc_taken', 'bpc_ahead'])
+      );
+      expect(screen.queryByText(/No curve for/)).not.toBeInTheDocument();
+    });
+
+    it('says nothing about a missing half-life until the stopped ones are read', () => {
+      mockAllMedications = undefined;
+      mockAllLoading = true;
+      renderCard([klow, ghk]);
+      expect(screen.queryByText(/No curve for/)).not.toBeInTheDocument();
+    });
+
+    it('adds no line for another stopped medication, or an active one the page filtered out', () => {
+      mockAllMedications = [
+        klow,
+        ghk,
+        stopped,
+        med('old', 'Old peptide', {
+          custom_fields: half(4),
+          is_active: false,
+        }),
+        med('hidden', 'Hidden peptide', { custom_fields: half(4) }),
+      ];
+      mockInjections = {
+        klow: [injection(-3, 0.8)],
+        old: [injection(-2, 1)],
+        hidden: [injection(-2, 1)],
+      };
+      renderCard([klow, ghk]);
+      expect(keys()).toEqual(
+        new Set(['ghk_taken', 'ghk_ahead', 'bpc_taken', 'bpc_ahead'])
+      );
+    });
+
+    it('does not read stopped medications when every ingredient is listed', () => {
+      renderCard([klow, ghk, med('bpc', 'BPC-157')]);
+      expect(mockAllHook).toHaveBeenLastCalledWith(
+        { activeOnly: false },
+        { enabled: false }
+      );
+    });
   });
 
   it('marks a missed planned dose of the blend on the chart', () => {

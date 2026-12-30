@@ -25,7 +25,10 @@ import type { Medication } from '@/types/medications';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { usePreferences } from '@/contexts/PreferencesContext';
-import { useMedicationInjectionsFor } from '@/hooks/useMedications';
+import {
+  useMedicationInjectionsFor,
+  useMedications,
+} from '@/hooks/useMedications';
 import { useMedicationLogWeek } from '@/hooks/Medications/useMedicationLogWeek';
 import { useMedicationBlends } from '@/hooks/Medications/useMedicationBlends';
 import { useLevelsWeight } from '@/hooks/Medications/useLevelsWeight';
@@ -100,10 +103,32 @@ export default function MedicationLevelsOverlay({
   // blend is drawn as its components. One flagged as GLP-1 takes its figures from the drug it was
   // set up with, so it is not asked for one.
   const blends = useMedicationBlends().data;
+  // The page lists active medications only, but a blend's ingredient is often stopped as a
+  // medication of its own. Its half-life is still needed, so stopped ones are read when a listed
+  // blend names an ingredient that is not here. A stopped medication never gets its own line.
+  const needsStopped = useMemo(() => {
+    const listed = new Set(medications.map((med) => med.id));
+    return (blends ?? []).some(
+      (blend) =>
+        listed.has(blend.blend_medication_id) &&
+        blend.components.some(
+          (part) => !listed.has(part.component_medication_id)
+        )
+    );
+  }, [medications, blends]);
+  const { data: allMedications, isLoading: loadingStopped } = useMedications(
+    { activeOnly: false },
+    { enabled: needsStopped }
+  );
   const { targets, missing } = useMemo(
     () =>
       planLevelTargets({
-        medications: medications.map((med) => ({
+        medications: [
+          ...medications,
+          ...(needsStopped ? (allMedications ?? []) : []).filter(
+            (med) => !med.is_active
+          ),
+        ].map((med) => ({
           id: med.id,
           name: med.name,
           display_name: med.display_name,
@@ -115,7 +140,7 @@ export default function MedicationLevelsOverlay({
         })),
         blends: blends ?? [],
       }),
-    [medications, blends]
+    [medications, blends, needsStopped, allMedications]
   );
   const injections = useMedicationInjectionsFor([
     ...new Set(
@@ -316,7 +341,7 @@ export default function MedicationLevelsOverlay({
     window_days: windowDays,
   });
   const noCurve =
-    missing.length > 0 ? (
+    missing.length > 0 && !loadingStopped ? (
       <p className="text-xs text-muted-foreground">
         {t(
           'medications.levels.noCurve',
